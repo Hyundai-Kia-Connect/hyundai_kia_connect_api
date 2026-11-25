@@ -211,6 +211,8 @@ class Vehicle:
 
     # Software version (GSPA device-info read)
     software_version: str | None = None
+    # Map version — same device-info read (currentMapVersion), EU only.
+    map_version: str | None = None
     ota_update_available: bool | None = None
 
     # Cached-failure flags for GSPA query endpoints (reset by force refresh).

@@ -1670,6 +1670,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 vehicle.software_version = sw.get("currentHeadUnitVersion") or sw.get(
                     "softwareVersion"
                 )
+                vehicle.map_version = sw.get("currentMapVersion")
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - GSPA software_version update failed")
 
