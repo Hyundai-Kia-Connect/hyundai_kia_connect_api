@@ -599,6 +599,13 @@
                 }
             }
         },
+        "POST /auth/v1/token-exchange": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_token_exchange.json"
+        },
+        "GET /v0100/vehicle/TESTVIN0000000001": {
+            "status": 503,
+            "body": null
+        },
         "GET /gspa/v1/device-info/vehicles/VEHICLE-1/software-version": {
             "body": {
                 "data": "$fixture:updates/responses/eu_kia_gspa_software_version_ev3.json",
