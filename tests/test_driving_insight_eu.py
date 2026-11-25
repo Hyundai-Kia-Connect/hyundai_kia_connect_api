@@ -292,3 +292,67 @@ def test_di_trip_parses_iso_capture_timestamps():
     assert iso.end_hhmmss == "160407"
     compact = _di_trip({"ignOnTime": "20261120150407", "drvTime": 4})
     assert compact.hhmmss == "150407"
+def _ev_stats_body() -> dict:
+    return {
+        "status": "success",
+        "resultCode": 200000,
+        "resultMessage": "success",
+        "data": {
+            "evStatistics": {"totalPowerConsumption": 413.48, "totalRegenPower": 68.61},
+            "evDrivingInfoList": [
+                {
+                    "date": "20261123",
+                    "powerConsumption": 2.55,
+                    "avrMileage": 5.1,
+                    "regenPower": 0.42,
+                },
+            ],
+        },
+    }
+
+
+def test_ev_stats_rows_scale_once():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    token = _token()
+    token.di_access_token = "DI"
+    token.di_token_valid_until = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
+    with patch(
+        "hyundai_kia_connect_api.driving_insight_eu.requests.get",
+        MagicMock(side_effect=_answered(_ev_stats_body())),
+    ):
+        api._update_di_ev_stats(token, vehicle)
+    assert vehicle.total_power_consumed == 413480
+    row = vehicle.daily_stats[0]
+    assert row.total_consumed == 2550  # 2.55 kWh = 2550 Wh, scaled once
+    assert row.regenerated_energy == 420
+    assert row.distance == 13.0  # 2.55 kWh x 5.1 km/kWh
+
+
+def test_ev_stats_row_date_shapes():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    token = _token()
+    token.di_access_token = "DI"
+    token.di_token_valid_until = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
+    body = _ev_stats_body()
+    body["data"]["evDrivingInfoList"] = [
+        {
+            "date": "20261123",
+            "powerConsumption": 1.0,
+            "avrMileage": 5.0,
+            "regenPower": 0.0,
+        },
+        {
+            "date": "2026-11-23",
+            "powerConsumption": 2.0,
+            "avrMileage": 5.0,
+            "regenPower": 0.0,
+        },
+    ]
+    with patch(
+        "hyundai_kia_connect_api.driving_insight_eu.requests.get",
+        MagicMock(side_effect=_answered(body)),
+    ):
+        api._update_di_ev_stats(token, vehicle)
+    assert [r.date.strftime("%Y%m%d") for r in vehicle.daily_stats] == ["20261123"]
