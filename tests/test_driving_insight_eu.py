@@ -292,6 +292,8 @@ def test_di_trip_parses_iso_capture_timestamps():
     assert iso.end_hhmmss == "160407"
     compact = _di_trip({"ignOnTime": "20261120150407", "drvTime": 4})
     assert compact.hhmmss == "150407"
+
+
 def _ev_stats_body() -> dict:
     return {
         "status": "success",
