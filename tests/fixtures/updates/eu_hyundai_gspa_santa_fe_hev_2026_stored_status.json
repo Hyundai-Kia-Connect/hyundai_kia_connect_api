@@ -2,7 +2,10 @@
     "_fixture_meta": {
         "status": "GSPA stored-status domain payload, Hyundai Santa Fe HEV 2026, EU CCI",
         "follow_up_sources": "DI reads (token-exchange serviceType=DI) from the same live session",
-        "description": "Hyundai Santa Fe HEV 2026 stored-status + the DI tire/bound fallback: stored pressures are the 255 parked sentinel, so the read runs and fills display-unit values. Vehicle-info features gate the other reads. Coordinates zeroed; ids redacted."
+        "description": "Hyundai Santa Fe HEV 2026 stored-status + the DI tire/bound fallback: stored pressures are the 255 parked sentinel, so the read runs and fills display-unit values. Vehicle-info features gate the other reads. Coordinates zeroed; ids redacted.",
+        "not_captured": [
+            "gspa diagnostics breakdowns (503 answered; no HEV capture yet \u2014 the read is master-code, not this PR's)"
+        ]
     },
     "implementation": {
         "region": "Europe (CCI/GSPA)",
@@ -453,6 +456,12 @@
         },
         "GET /v0100/tire/bound": {
             "body": "$fixture:updates/responses/eu_hyundai_gspa_di_tire_bound.json"
+        },
+        "GET /v0100/drive-history/trip/days/recent": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_trip_days_recent.json"
+        },
+        "GET /v0100/drive-history/trip": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_trip_by_date.json"
         }
     }
 }
