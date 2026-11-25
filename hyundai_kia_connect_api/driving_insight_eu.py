@@ -54,18 +54,28 @@ _TIRE_BOUND_KEYS = (
 )
 
 
+def _hhmmss(value: Any) -> str | None:
+    """Time-of-day from an ignOnTime/ignOffTime: the live ISO-8601 form
+    ("2026-11-20T15:04:07+01:00") or the legacy compact 14-digit one."""
+    if isinstance(value, str) and len(value) >= 19 and value[10] in ("T", " "):
+        return value[11:13] + value[14:16] + value[17:19]
+    if isinstance(value, str) and len(value) == 14:
+        return value[8:14]
+    return None
+
+
 def _di_trip(entry: dict[str, Any]) -> TripInfo:
     """One DI trip content entry -> TripInfo (times in minutes, distance km)."""
     ign_on = entry.get("ignOnTime")
     ign_off = entry.get("ignOffTime")
     return TripInfo(
-        hhmmss=ign_on[8:14] if isinstance(ign_on, str) else None,
+        hhmmss=_hhmmss(ign_on),
         drive_time=entry.get("drvTime"),
         idle_time=entry.get("idleTime"),
         distance=entry.get("drvDist"),
         avg_speed=entry.get("avgSpeed"),
         max_speed=entry.get("maxSpeed"),
-        end_hhmmss=ign_off[8:14] if isinstance(ign_off, str) else None,
+        end_hhmmss=_hhmmss(ign_off),
     )
 
 

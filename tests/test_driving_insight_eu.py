@@ -243,3 +243,25 @@ def test_di_trips_skip_day_read_when_same_day():
     requested = " ".join(str(c.args[0]) for c in get.call_args_list)
     assert "drive-history/trip?" not in requested
     assert vehicle.month_trip_info is not None  # month still fills
+
+
+def test_di_trip_parses_iso_capture_timestamps():
+    """Live captures carry ISO-8601 ignOnTime/ignOffTime with offsets; the
+    legacy compact 14-digit form stays supported."""
+    from hyundai_kia_connect_api.driving_insight_eu import _di_trip
+
+    iso = _di_trip(
+        {
+            "ignOnTime": "2026-11-20T15:04:07+01:00",
+            "ignOffTime": "2026-11-20T16:04:07+02:00",
+            "drvTime": 4,
+            "drvDist": 2.0,
+            "avgSpeed": 32.0,
+            "maxSpeed": 68.0,
+            "idleTime": 0,
+        }
+    )
+    assert iso.hhmmss == "150407"
+    assert iso.end_hhmmss == "160407"
+    compact = _di_trip({"ignOnTime": "20261120150407", "drvTime": 4})
+    assert compact.hhmmss == "150407"
