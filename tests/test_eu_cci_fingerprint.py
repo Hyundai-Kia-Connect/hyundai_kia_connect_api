@@ -226,10 +226,10 @@ def test_region1_fp_client_identities():
 
 @patch("hyundai_kia_connect_api.KiaUvoApiEU.requests.post")
 def test_region1_non_gate_error_does_not_fall_back(mock_post):
-    from hyundai_kia_connect_api.exceptions import AuthenticationError
+    from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
 
     mock_post.side_effect = [_resp(502, "bad gateway")]
-    with pytest.raises(AuthenticationError):
+    with pytest.raises(ServiceTemporaryUnavailable):
         _eu_api(brand=2)._exchange_auth_code_for_cci_tokens("dev-1", "CODE123")
     assert mock_post.call_count == 1
     assert mock_post.call_args.args[0].endswith("/auth/v1/token")
