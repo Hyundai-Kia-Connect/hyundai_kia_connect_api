@@ -46,6 +46,7 @@ from .exceptions import (
     AuthenticationSigninError,
     ConsentRequiredError,
     DeviceIDError,
+    ServiceTemporaryUnavailable,
 )
 from .Token import Token
 from .utils import (
@@ -263,6 +264,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             f"&redirect_uri={redirect_uri}&lang=en&state=ccsp&country=de"
         )
         auth_resp = s.get(auth_url, allow_redirects=True)
+        self._raise_for_server_error(auth_resp, "IDPConnect authorize")
         if "abusing" in auth_resp.text.lower() or "/error?status=400" in auth_resp.url:
             raise AuthenticationBlockedError(
                 "IDPConnect authorize was blocked by the WAF ('abusing request'). "
@@ -271,6 +273,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
 
         # Step 2: RSA public key
         resp = s.get(f"{host}/auth/api/v1/accounts/certs")
+        self._raise_for_server_error(resp, "RSA certs")
         if resp.status_code != 200:
             raise AuthenticationCertificateError(
                 f"API error: failed to fetch RSA certs: HTTP {resp.status_code}. "
@@ -303,6 +306,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             },
             allow_redirects=False,
         )
+        self._raise_for_server_error(resp, "Signin")
         if resp.status_code != 302:
             raise AuthenticationSigninError(
                 f"Signin failed: HTTP {resp.status_code} — {resp.text[:300]}. "
@@ -378,13 +382,16 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         """Refresh access token using the stored CCI token set.
 
         POST /auth/v2/token-refresh with the full token set, then re-exchange
-        the CCS token. Falls back to full login if the refresh fails.
+        the CCS token. Falls back to full login if the refresh fails,
+        except on a server error (5xx), which is raised.
         """
         if getattr(token, "cci_access_token", None) or getattr(
             token, "non_ccs_token", None
         ):
             try:
                 return self._refresh_cci_token(token)
+            except ServiceTemporaryUnavailable:
+                raise
             except Exception as ex:
                 _LOGGER.warning(
                     f"CCI token refresh failed ({ex}), falling back to full login"
@@ -439,6 +446,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
                 json=body,
                 timeout=(5, 30),
             )
+        self._raise_for_server_error(resp, "CCI token refresh")
         if resp.status_code != 200:
             raise AuthenticationError(
                 f"CCI token refresh failed: HTTP {resp.status_code} — {resp.text[:200]}"
