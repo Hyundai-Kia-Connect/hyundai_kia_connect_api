@@ -46,7 +46,7 @@ def test_get_vehicles_without_enrollment_date() -> None:
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     api = VehicleManager.get_implementation_by_region_brand(
         next(k for k, v in REGIONS.items() if v == REGION_USA),
