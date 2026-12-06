@@ -404,7 +404,9 @@ def test_session_module_imports_nothing_eu():
 
     import hyundai_kia_connect_api
 
-    src = Path(hyundai_kia_connect_api.mqtt_push_session.__file__).read_text()
+    src = Path(hyundai_kia_connect_api.mqtt_push_session.__file__).read_text(
+        encoding="utf-8"
+    )
     assert "mqtt_service_hub_eu" not in src
 
 

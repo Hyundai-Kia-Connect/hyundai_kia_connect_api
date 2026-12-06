@@ -109,7 +109,9 @@ def _run(
 
 def _responses() -> dict[str, Any]:
     spec = json.loads(
-        (FIXTURES_DIR / "updates" / "eu_kia_e_niro_2019_issue_867.json").read_text()
+        (FIXTURES_DIR / "updates" / "eu_kia_e_niro_2019_issue_867.json").read_text(
+            encoding="utf-8"
+        )
     )
     return cast(dict[str, Any], _resolve(spec["responses"]))
 

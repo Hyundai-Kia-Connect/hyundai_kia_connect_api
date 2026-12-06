@@ -21,7 +21,11 @@ from tests.fixture_helpers import FIXTURES_DIR
 
 
 def test_get_vehicles_without_enrollment_date() -> None:
-    body = json.loads((FIXTURES_DIR / "vehicle_lists" / "usa_hyundai.json").read_text())
+    body = json.loads(
+        (FIXTURES_DIR / "vehicle_lists" / "usa_hyundai.json").read_text(
+            encoding="utf-8"
+        )
+    )
     body.pop("_fixture_meta")
     for entry in body["enrolledVehicleDetails"]:
         del entry["vehicleDetails"]["enrollmentDate"]
