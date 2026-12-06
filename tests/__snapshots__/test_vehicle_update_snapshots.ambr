@@ -3684,7 +3684,7 @@
       'side_mirror_heater_is_on': None,
       'sleep_mode_check': True,
       'smart_key_battery_warning_is_on': False,
-      'software_version': None,
+      'software_version': 'MX5.EUR.ccNC.001.002.260312',
       'steering_wheel_heat_step': 0,
       'steering_wheel_heater_is_on': False,
       'stop_lamp_left': 0,
