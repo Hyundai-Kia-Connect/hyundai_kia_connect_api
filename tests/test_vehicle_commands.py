@@ -193,7 +193,7 @@ def test_vehicle_command(
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",
@@ -234,7 +234,7 @@ def test_ca_ev_climate_payload_by_generation(
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",
@@ -276,7 +276,7 @@ def test_ca_start_climate_rejection_raises(
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",
@@ -319,7 +319,7 @@ def _ca_ev(
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",
@@ -437,7 +437,7 @@ def test_ca_command_response_without_envelope_raises(
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",
@@ -465,7 +465,7 @@ def test_ca_command_response_null_header_passes(
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",
@@ -518,7 +518,7 @@ def test_legacy_climate_seat_options(
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",
@@ -549,7 +549,7 @@ def _ca_kia_ev() -> tuple[ApiImpl, Token, Vehicle]:
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID", VIN="VIN0000000000000", year=2027, engine_type=ENGINE_TYPES.EV
