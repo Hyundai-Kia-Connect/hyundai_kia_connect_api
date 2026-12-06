@@ -3,10 +3,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from hyundai_kia_connect_api.const import SEAT_LOCATION
 from hyundai_kia_connect_api.utils import (
     bool_or_none,
     ccs2_reservation_time_or_none,
     detect_timezone_for_date,
+    enum_or_none,
     float_or_none,
     get_child_value,
     parse_datetime,
@@ -176,3 +178,16 @@ def test_get_child_value():
     assert get_child_value(data, "a.b.0.c") == 1
     assert get_child_value(data, "a.x.0.c") is None
     assert get_child_value(None, "a.b") is None
+
+
+def test_enum_or_none_none():
+    assert enum_or_none(SEAT_LOCATION, None) is None
+
+
+def test_enum_or_none_known_value():
+    assert enum_or_none(SEAT_LOCATION, SEAT_LOCATION.RIGHT.value) is SEAT_LOCATION.RIGHT
+
+
+def test_enum_or_none_unknown_value_warns(caplog):
+    assert enum_or_none(SEAT_LOCATION, "unexpected") is None
+    assert "Unknown SEAT_LOCATION value" in caplog.text
