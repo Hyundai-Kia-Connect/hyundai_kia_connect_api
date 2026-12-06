@@ -101,7 +101,7 @@ def test_vehicle_list(impl: str, snapshot: SnapshotAssertion) -> None:
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
 
     with patch.object(requests.Session, "request", fake_request):
