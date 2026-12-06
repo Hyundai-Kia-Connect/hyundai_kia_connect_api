@@ -1,11 +1,15 @@
 name: "Lint PR"
 
 on:
-    pull_request_target:
+    # pull_request_target is blocked by default on public repos.
+    pull_request:
         types:
             - opened
             - edited
             - synchronize
+
+permissions:
+    pull-requests: read
 
 jobs:
     main:
