@@ -2106,18 +2106,23 @@ class ApiImplType1(ApiImpl):
         _check_response_for_errors(response)
         return cast(str, response["msgId"])
 
-    @_retry_on_device_id_error
-    def set_windows_state(
-        self, token: Token, vehicle: Vehicle, options: WindowRequestOptions
-    ) -> str:
-        url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/windowcurtain"
-
-        payload = {
+    def _window_control_request(
+        self, vehicle: Vehicle, options: WindowRequestOptions
+    ) -> tuple[str, dict[str, Any]]:
+        """Path (under vehicles/<id>/) and body of the window control call."""
+        return "control/windowcurtain", {
             "backLeft": options.back_left,
             "backRight": options.back_right,
             "frontLeft": options.front_left,
             "frontRight": options.front_right,
         }
+
+    @_retry_on_device_id_error
+    def set_windows_state(
+        self, token: Token, vehicle: Vehicle, options: WindowRequestOptions
+    ) -> str:
+        path, payload = self._window_control_request(vehicle, options)
+        url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/" + path
         _LOGGER.debug(f"{DOMAIN} - Window State Action Request: {payload}")
         response = self.session.post(
             url, json=payload, headers=self._get_control_headers(token, vehicle)
