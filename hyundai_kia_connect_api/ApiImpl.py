@@ -748,6 +748,57 @@ class ApiImpl:
             return SEAT_LOCATION.RIGHT
         return SEAT_LOCATION.LEFT
 
+    def _drv_seat_loc_from_state(self, state: dict[str, Any] | None) -> SEAT_LOCATION | None:
+        """Return drvSeatLoc from a CCS2 vehicle state if the key is present."""
+        if not state:
+            return None
+
+        def walk(node: Any, depth: int) -> SEAT_LOCATION | None:
+            if depth > 8 or node is None:
+                return None
+            if isinstance(node, dict):
+                raw = node.get("drvSeatLoc")
+                if raw in (SEAT_LOCATION.LEFT, SEAT_LOCATION.RIGHT, "L", "R"):
+                    return SEAT_LOCATION(raw)
+                for value in node.values():
+                    found = walk(value, depth + 1)
+                    if found is not None:
+                        return found
+            elif isinstance(node, list):
+                for item in node[:20]:
+                    found = walk(item, depth + 1)
+                    if found is not None:
+                        return found
+            return None
+
+        return walk(state, 0)
+
+    def _resolve_drv_seat_loc(
+        self, vehicle: Vehicle, state: dict[str, Any] | None = None
+    ) -> SEAT_LOCATION:
+        """Driver seat location for status mapping and control payloads.
+
+        Prefers a drvSeatLoc value in the vehicle state when present, then
+        falls back to ``_get_drv_seat_loc`` (region/odometer, AU/IN always R).
+        """
+        found = self._drv_seat_loc_from_state(state)
+        if found is not None:
+            return found
+        return self._get_drv_seat_loc(vehicle)
+
+    def _row1_physical_seat_names(
+        self, vehicle: Vehicle, state: dict[str, Any] | None = None
+    ) -> tuple[str, str]:
+        """Return CCS2 Row1 seat names for the physical (left, right) sides.
+
+        Cabin.Window/Door/Seat.Row1 is keyed Driver/Passenger, not Left/Right.
+        Vehicle.front_left_* / front_right_* are physical sides
+        (hyundai_kia_connect_api#1655). On RHD the passenger sits on the left.
+        """
+        if self._resolve_drv_seat_loc(vehicle, state) == SEAT_LOCATION.RIGHT:
+            return "Passenger", "Driver"
+        return "Driver", "Passenger"
+
     def set_windows_state(
         self, token: Token, vehicle: Vehicle, options: WindowRequestOptions
     ) -> str:
