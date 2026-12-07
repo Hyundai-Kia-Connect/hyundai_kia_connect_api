@@ -80,6 +80,7 @@ from .utils import (
     get_child_value,
     get_index_into_hex_temp,
     parse_datetime,
+    raise_for_http_status,
 )
 from .Vehicle import (
     Vehicle,
@@ -333,10 +334,9 @@ class KiaUvoApiCN(ApiImplType1):
             headers={"User-Agent": USER_AGENT_BLUELINK_CN},
             timeout=60,
         )
-        if response.status_code >= 400:
-            raise AuthenticationError(
-                f"UARS login callback failed with HTTP {response.status_code}"
-            )
+        raise_for_http_status(
+            response, "UARS login callback", error=AuthenticationError
+        )
         return _extract_uars_login_bundle(response.text)
 
     def login(
@@ -384,8 +384,7 @@ class KiaUvoApiCN(ApiImplType1):
             },
             timeout=60,
         )
-        if response.status_code >= 400:
-            raise AuthenticationError(f"Login failed: HTTP {response.status_code}")
+        raise_for_http_status(response, "Login", error=AuthenticationError)
         response_json = response.json()
         redirect_url = response_json.get("redirectUrl")
         if not redirect_url:
@@ -453,8 +452,7 @@ class KiaUvoApiCN(ApiImplType1):
                 },
                 timeout=60,
             )
-            if response.status_code >= 400:
-                raise APIError(f"silentsignin HTTP {response.status_code}")
+            raise_for_http_status(response, "silentsignin")
             redirect_url = response.json().get("redirectUrl")
             if not redirect_url:
                 raise APIError("silentsignin returned no redirectUrl")
