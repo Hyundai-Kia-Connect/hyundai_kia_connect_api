@@ -748,7 +748,9 @@ class ApiImpl:
             return SEAT_LOCATION.RIGHT
         return SEAT_LOCATION.LEFT
 
-    def _drv_seat_loc_from_state(self, state: dict[str, Any] | None) -> SEAT_LOCATION | None:
+    def _drv_seat_loc_from_state(
+        self, state: dict[str, Any] | None
+    ) -> SEAT_LOCATION | None:
         """Return drvSeatLoc from a CCS2 vehicle state if the key is present."""
         if not state:
             return None

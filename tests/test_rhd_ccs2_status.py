@@ -67,18 +67,14 @@ def _state(
 def test_au_passenger_vent_is_physical_front_left() -> None:
     """Live AU EV9 case: Passenger OpenLevel=1 must be front_left, not front_right."""
     vehicle = Vehicle(id="test-id")
-    _api_au()._update_vehicle_properties_ccs2(
-        vehicle, _state(passenger_window=(0, 1))
-    )
+    _api_au()._update_vehicle_properties_ccs2(vehicle, _state(passenger_window=(0, 1)))
     assert vehicle.front_left_window_is_open is True
     assert vehicle.front_right_window_is_open is False
 
 
 def test_au_driver_open_is_physical_front_right() -> None:
     vehicle = Vehicle(id="test-id")
-    _api_au()._update_vehicle_properties_ccs2(
-        vehicle, _state(driver_window=(1, 0))
-    )
+    _api_au()._update_vehicle_properties_ccs2(vehicle, _state(driver_window=(1, 0)))
     assert vehicle.front_left_window_is_open is False
     assert vehicle.front_right_window_is_open is True
 
