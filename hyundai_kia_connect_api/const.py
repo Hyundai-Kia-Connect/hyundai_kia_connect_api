@@ -226,6 +226,8 @@ class OTP_NOTIFY_TYPE(Enum):
 # Push reconnect backoff timing (capped exponential; overridable in tests).
 MQTT_PUSH_RECONNECT_INITIAL_DELAY: float = 5.0
 MQTT_PUSH_RECONNECT_MAX_DELAY: float = 300.0
+# How long a reconnect attempt waits for the broker's CONNACK.
+MQTT_PUSH_CONNECT_TIMEOUT: float = 15.0
 
 
 class MQTT_PUSH_CONNECTION_STATE(str, Enum):
