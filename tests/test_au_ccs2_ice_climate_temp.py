@@ -59,3 +59,11 @@ def test_no_setpoint_when_not_given(au_api, ice_ccs2_vehicle):
         SimpleNamespace(), ice_ccs2_vehicle, ClimateRequestOptions(climate=True)
     )
     assert "hvacTemp" not in _payload(au_api)
+
+
+@pytest.mark.parametrize("setpoint", ["LO", "HI"])
+def test_lo_hi_setpoint_passed_through(au_api, ice_ccs2_vehicle, setpoint):
+    au_api.start_climate(
+        SimpleNamespace(), ice_ccs2_vehicle, ClimateRequestOptions(set_temp=setpoint)
+    )
+    assert _payload(au_api)["hvacTemp"] == setpoint
