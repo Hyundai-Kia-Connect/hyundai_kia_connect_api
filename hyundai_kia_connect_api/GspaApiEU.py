@@ -2506,7 +2506,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.PowerConsumption.Moment.BatteryCooling"
         )
         if ev_power_cooling is not None:
-            vehicle.ev_power_consumption_battery_cooling = float_or_none(ev_power_cooling)
+            vehicle.ev_power_consumption_battery_cooling = float_or_none(
+                ev_power_cooling
+            )
         ev_power_heater = get_child_value(
             state, "Green.PowerConsumption.Moment.BatteryHeater"
         )

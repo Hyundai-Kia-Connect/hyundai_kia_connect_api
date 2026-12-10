@@ -85,9 +85,7 @@ def test_type1_ccs2_unknown_outside_temp_unit_degrades():
 
 def test_type1_ccs2_known_outside_temp_unit_unchanged():
     vehicle = Vehicle(id="test-id")
-    _type1_ccs2_api()._update_vehicle_properties_ccs2(
-        vehicle, _ccs2_state()
-    )
+    _type1_ccs2_api()._update_vehicle_properties_ccs2(vehicle, _ccs2_state())
     assert vehicle.outside_temperature == 12.5
     assert vehicle._outside_temperature_unit == "°C"
     assert vehicle.front_left_seat_status == "Off"
