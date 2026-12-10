@@ -753,12 +753,13 @@ class ApiImplType1(ApiImpl):
 
         # TODO: status.sideMirrorHeat
 
+        row1_left, row1_right = self._row1_physical_seat_names(vehicle, state)
         vehicle.front_left_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Driver.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_left}.Climate.State")
         )
 
         vehicle.front_right_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Passenger.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_right}.Climate.State")
         )
 
         vehicle.rear_left_seat_status = SEAT_STATUS.get(
@@ -806,11 +807,14 @@ class ApiImplType1(ApiImpl):
             get_child_value(state, "Body.Lights.Hazard.Alert")
         )
 
+        # Row1 Driver/Passenger is seat-based; front_left/right are physical
+        # sides (hyundai_kia_connect_api#1655). Reuse the names already
+        # resolved for the front seats.
         vehicle.front_left_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Driver.Open"
+            state, f"Cabin.Door.Row1.{row1_left}.Open"
         )
         vehicle.front_right_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Passenger.Open"
+            state, f"Cabin.Door.Row1.{row1_right}.Open"
         )
         vehicle.back_left_door_is_open = get_child_value(
             state, "Cabin.Door.Row2.Left.Open"
@@ -820,13 +824,13 @@ class ApiImplType1(ApiImpl):
         )
 
         vehicle.front_left_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Driver.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Driver.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock") is not None
             else None
         )
         vehicle.front_right_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Passenger.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Passenger.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock") is not None
             else None
         )
         vehicle.back_left_door_is_locked = (
@@ -850,13 +854,13 @@ class ApiImplType1(ApiImpl):
         vehicle.hood_is_open = get_child_value(state, "Body.Hood.Open")
         vehicle.front_left_window_is_open = window_is_open(
             state,
-            "Cabin.Window.Row1.Driver.Open",
-            "Cabin.Window.Row1.Driver.OpenLevel",
+            f"Cabin.Window.Row1.{row1_left}.Open",
+            f"Cabin.Window.Row1.{row1_left}.OpenLevel",
         )
         vehicle.front_right_window_is_open = window_is_open(
             state,
-            "Cabin.Window.Row1.Passenger.Open",
-            "Cabin.Window.Row1.Passenger.OpenLevel",
+            f"Cabin.Window.Row1.{row1_right}.Open",
+            f"Cabin.Window.Row1.{row1_right}.OpenLevel",
         )
         vehicle.back_left_window_is_open = window_is_open(
             state,
