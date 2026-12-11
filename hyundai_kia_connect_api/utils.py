@@ -7,9 +7,49 @@ from collections.abc import Sequence
 from enum import IntEnum
 from typing import Any
 
+import requests
+
 from .const import DISTANCE_UNITS
+from .exceptions import (
+    APIError,
+    AuthenticationError,
+    HyundaiKiaException,
+    RateLimitingError,
+    ServiceTemporaryUnavailable,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def raise_for_http_status(
+    response: requests.Response,
+    context: str,
+    *,
+    expected: int | None = None,
+    error: type[HyundaiKiaException] = APIError,
+) -> None:
+    """Raise a typed exception when an HTTP response has a failure status.
+
+    Accepts any 2xx, or only ``expected`` when given (e.g. 302 for a
+    sign-in redirect). 429 and 5xx are server-side conditions, so they
+    raise RateLimitingError / ServiceTemporaryUnavailable even when the
+    call is part of login: re-entering credentials would not fix them.
+    A 401 raises ``error`` if it is an AuthenticationError, otherwise
+    AuthenticationError. Everything else raises ``error``.
+    Body-level result codes stay with each region's own checks.
+    """
+    status = response.status_code
+    ok = status == expected if expected is not None else 200 <= status < 300
+    if ok:
+        return
+    message = f"{context} failed: HTTP {status} — {(response.text or '')[:200]}"
+    if status == 429:
+        raise RateLimitingError(message)
+    if status >= 500:
+        raise ServiceTemporaryUnavailable(message)
+    if status == 401 and not issubclass(error, AuthenticationError):
+        raise AuthenticationError(message)
+    raise error(message)
 
 
 def to_int_enum[T: IntEnum](
