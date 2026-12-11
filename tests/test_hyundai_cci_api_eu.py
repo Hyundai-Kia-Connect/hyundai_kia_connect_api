@@ -1170,3 +1170,27 @@ def test_driving_history_malformed_day_is_skipped():
 
     assert len(vehicle.daily_stats) == 1
     assert vehicle.daily_stats[0].date.day == 8
+
+
+def test_update_vehicle_gspa_data_fills_map_version():
+    """The software-version read carries the map version beside the head-unit
+    version; the cached update parses it into the new Vehicle field."""
+    api = _make_hyundai_api()
+    token = _make_token()
+    vehicle = Vehicle(id="test-id")
+    vehicle.id = "car-123"
+    with (
+        patch.object(
+            api,
+            "get_software_version",
+            return_value={
+                "currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312",
+                "currentMapVersion": "EUR.18.47.47.400.941.0",
+            },
+        ),
+        patch.object(api, "get_ota_updates", return_value={"otaUpdateList": []}),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value={"valetMode": 0}),
+    ):
+        api._update_vehicle_gspa_data(token, vehicle)
+    assert vehicle.map_version == "EUR.18.47.47.400.941.0"
