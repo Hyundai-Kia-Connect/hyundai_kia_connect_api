@@ -213,6 +213,9 @@ class SEAT_LOCATION(str, Enum):
     RIGHT = "R"
 
 
+SEAT_LOCATIONS = {loc.value: loc for loc in SEAT_LOCATION}
+
+
 class VALET_MODE_ACTION(Enum):
     ACTIVATE = "activate"
     DEACTIVATE = "deactivate"
