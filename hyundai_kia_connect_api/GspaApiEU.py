@@ -1743,7 +1743,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         outside_temp_unit = get_child_value(state, "Cabin.HVAC.OutsideTemperature.Unit")
         vehicle.outside_temperature = (
             outside_temp,
-            TEMPERATURE_UNITS[outside_temp_unit],
+            TEMPERATURE_UNITS.get(outside_temp_unit),
         )
 
         defrost_is_on = get_child_value(state, "Body.Windshield.Front.Defog.State")
@@ -1771,18 +1771,18 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         elif defrost_rear_is_on == 1:
             vehicle.back_window_heater_is_on = True
 
-        vehicle.front_left_seat_status = SEAT_STATUS[
+        vehicle.front_left_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row1.Driver.Climate.State")
-        ]
-        vehicle.front_right_seat_status = SEAT_STATUS[
+        )
+        vehicle.front_right_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row1.Passenger.Climate.State")
-        ]
-        vehicle.rear_left_seat_status = SEAT_STATUS[
+        )
+        vehicle.rear_left_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row2.Left.Climate.State")
-        ]
-        vehicle.rear_right_seat_status = SEAT_STATUS[
+        )
+        vehicle.rear_right_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row2.Right.Climate.State")
-        ]
+        )
 
         vehicle.front_left_door_is_open = get_child_value(
             state, "Cabin.Door.Row1.Driver.Open"
@@ -2124,7 +2124,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.Electric.SmartGrid.RealTimePower"
         )
         if ev_charging_power is not None:
-            vehicle.ev_charging_power = float(ev_charging_power)
+            vehicle.ev_charging_power = float_or_none(ev_charging_power)
         vehicle.ev_v2l_discharge_limit = get_child_value(
             state, "Green.Electric.SmartGrid.VehicleToLoad.DischargeLimitation.SoC"
         )
@@ -2180,7 +2180,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 state, "Green.Reservation.Departure.Schedule1.HVAC.Temperature.Unit"
             )
             vehicle.ev_first_departure_climate_temperature = (
-                float(departure1_hvac_temp),
+                float_or_none(departure1_hvac_temp),
                 TEMPERATURE_UNITS.get(departure1_unit, TEMPERATURE_UNITS[0]),
             )
         departure2_hvac_temp = get_child_value(
@@ -2191,7 +2191,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 state, "Green.Reservation.Departure.Schedule2.HVAC.Temperature.Unit"
             )
             vehicle.ev_second_departure_climate_temperature = (
-                float(departure2_hvac_temp),
+                float_or_none(departure2_hvac_temp),
                 TEMPERATURE_UNITS.get(departure2_unit, TEMPERATURE_UNITS[0]),
             )
 
@@ -2452,7 +2452,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.BatteryManagement.BatteryPackVoltage"
         )
         if bat_pack_voltage is not None:
-            vehicle.ev_battery_pack_voltage = int(bat_pack_voltage)
+            vehicle.ev_battery_pack_voltage = int_or_none(bat_pack_voltage)
 
         chiller_rpm = get_child_value(state, "Green.BatteryManagement.ChillerRPM")
         if chiller_rpm is not None:
@@ -2466,12 +2466,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             bat_temp_max = bat_temp_max.get("Raw")
         if bat_temp_min is not None:
             vehicle.ev_battery_temperature_min = (
-                int(bat_temp_min),
+                int_or_none(bat_temp_min),
                 TEMPERATURE_UNITS[0],
             )
         if bat_temp_max is not None:
             vehicle.ev_battery_temperature_max = (
-                int(bat_temp_max),
+                int_or_none(bat_temp_max),
                 TEMPERATURE_UNITS[0],
             )
 
@@ -2484,7 +2484,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
         if bat_water_temp is not None:
             vehicle.ev_battery_water_temperature = (
-                int(bat_water_temp),
+                int_or_none(bat_water_temp),
                 TEMPERATURE_UNITS[0],
             )
 
@@ -2501,17 +2501,19 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.PowerConsumption.Moment.ClimateAirConditioning"
         )
         if ev_power_ac is not None:
-            vehicle.ev_power_consumption_air_conditioning = float(ev_power_ac)
+            vehicle.ev_power_consumption_air_conditioning = float_or_none(ev_power_ac)
         ev_power_cooling = get_child_value(
             state, "Green.PowerConsumption.Moment.BatteryCooling"
         )
         if ev_power_cooling is not None:
-            vehicle.ev_power_consumption_battery_cooling = float(ev_power_cooling)
+            vehicle.ev_power_consumption_battery_cooling = float_or_none(
+                ev_power_cooling
+            )
         ev_power_heater = get_child_value(
             state, "Green.PowerConsumption.Moment.BatteryHeater"
         )
         if ev_power_heater is not None:
-            vehicle.ev_power_consumption_battery_heater = float(ev_power_heater)
+            vehicle.ev_power_consumption_battery_heater = float_or_none(ev_power_heater)
 
         winter_mode = get_child_value(
             state, "Green.BatteryManagement.WinterModeOperation"
@@ -2546,12 +2548,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.Electric.SmartGrid.TotalPowerConsumption"
         )
         if total_consumed is not None:
-            vehicle.total_power_consumed = float(total_consumed)
+            vehicle.total_power_consumed = float_or_none(total_consumed)
         total_regen = get_child_value(
             state, "Green.Electric.SmartGrid.TotalPowerRegeneration"
         )
         if total_regen is not None:
-            vehicle.total_power_regenerated = float(total_regen)
+            vehicle.total_power_regenerated = float_or_none(total_regen)
 
         # Charging.State 0 or a disconnected connector block a stale
         # RemainTime (kia_uvo #2094).
