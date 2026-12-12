@@ -331,7 +331,12 @@ class KiaUvoApiAU(ApiImplType1):
         }
         # The app sends the setpoint as a string, and only with HVAC on.
         if options.set_temp is not None and options.climate is not False:
-            payload["hvacTemp"] = str(float(options.set_temp))
+            # "LO" and "HI" (maximum cooling/heating) are setpoints, not numbers.
+            payload["hvacTemp"] = (
+                options.set_temp
+                if options.set_temp in ("LO", "HI")
+                else str(float(options.set_temp))
+            )
             payload["hvacTempType"] = (
                 1 if options.hvac_temp_type is None else options.hvac_temp_type
             )

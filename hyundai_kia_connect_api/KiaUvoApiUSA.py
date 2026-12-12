@@ -1155,10 +1155,11 @@ class KiaUvoApiUSA(ApiImpl):
         if options.set_temp is None:
             options.set_temp = 70
         set_temp: float | str = options.set_temp
-        if options.set_temp < 62:
-            set_temp = "LOW"
-        elif options.set_temp > 82:
-            set_temp = "HIGH"
+        if isinstance(options.set_temp, (int, float)):
+            if options.set_temp < 62:
+                set_temp = "LOW"
+            elif options.set_temp > 82:
+                set_temp = "HIGH"
         if options.climate is None:
             options.climate = True
         if options.heating is None:
