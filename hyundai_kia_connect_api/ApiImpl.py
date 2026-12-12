@@ -42,7 +42,7 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class ClimateRequestOptions:
-    set_temp: float | None = None
+    set_temp: float | str | None = None
     duration: int | None = None
     defrost: bool | None = None
     climate: bool | None = None
