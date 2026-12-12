@@ -4,7 +4,7 @@ import datetime
 import logging
 import re
 from collections.abc import Sequence
-from enum import Enum, IntEnum
+from enum import IntEnum
 from typing import Any
 
 from .const import DISTANCE_UNITS
@@ -30,17 +30,6 @@ def to_int_enum[T: IntEnum](
         return enum_class(int_value)
     except (ValueError, TypeError) as e:
         raise ValueError(f"Invalid {enum_class.__name__} value: {value}") from e
-
-
-def enum_or_none[E: Enum](enum_class: type[E], value: Any) -> E | None:
-    """Build an enum from an API value, or None with a warning if unknown."""
-    if value is None:
-        return None
-    try:
-        return enum_class(value)
-    except ValueError:
-        _LOGGER.warning("Unknown %s value: %r", enum_class.__name__, value)
-        return None
 
 
 def get_child_value(data: Any, key: str) -> Any:

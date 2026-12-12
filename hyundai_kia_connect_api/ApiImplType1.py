@@ -39,6 +39,7 @@ from .const import (
     ORDER_STATUS,
     PRESSURE_SCALES,
     SEAT_LOCATION,
+    SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
     VALET_MODE_ACTION,
@@ -61,7 +62,6 @@ from .Token import Token
 from .utils import (
     bool_or_none,
     ccs2_reservation_time_or_none,
-    enum_or_none,
     flag_or_none,
     float_or_none,
     get_child_value,
@@ -251,8 +251,8 @@ class ApiImplType1(ApiImpl):
     def _update_vehicle_profile_properties(
         self, vehicle: Vehicle, profile: dict[str, Any]
     ) -> None:
-        vehicle.driver_seat_location = enum_or_none(
-            SEAT_LOCATION, get_child_value(profile, "vinInfo.0.option.drvSeatLoc")
+        vehicle.driver_seat_location = SEAT_LOCATIONS.get(
+            get_child_value(profile, "vinInfo.0.option.drvSeatLoc")
         )
 
     def _get_time_from_string(self, value: Any, timesection: Any) -> dt.time | None:
