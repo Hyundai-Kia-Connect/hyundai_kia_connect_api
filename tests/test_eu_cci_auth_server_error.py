@@ -79,7 +79,7 @@ def api(request: pytest.FixtureRequest) -> Any:
 
 
 def _certs_body() -> dict[str, Any]:
-    key = RSA.generate(1024)
+    key = RSA.generate(2048)
 
     def b64(value: int) -> str:
         raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
