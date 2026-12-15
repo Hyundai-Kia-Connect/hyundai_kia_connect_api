@@ -501,6 +501,8 @@ class Vehicle:
     ev_off_peak_start_time: datetime.time | None = None
     ev_off_peak_end_time: datetime.time | None = None
     ev_off_peak_charge_only_enabled: bool | None = None
+    # Raw legacy offPeakPowerFlag (0 = not applied, 1 = prioritised, 2 = only).
+    ev_off_peak_power_flag: int | None = None
 
     ev_schedule_charge_enabled: bool | None = None
 

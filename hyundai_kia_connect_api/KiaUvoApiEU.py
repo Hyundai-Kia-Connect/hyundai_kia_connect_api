@@ -1028,6 +1028,12 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             ),
         )
 
+        off_peak_flag = get_child_value(
+            state,
+            "vehicleStatus.evStatus.reservChargeInfos.offpeakPowerInfo.offPeakPowerFlag",
+        )
+        if off_peak_flag in (0, 1, 2):
+            vehicle.ev_off_peak_power_flag = off_peak_flag
         # offPeakPowerFlag semantics match the apps' vehicle data model:
         # 1 = considering peak time ("off-peak tariffs prioritised"),
         # 2 = only peak time ("off-peak tariffs only"), 0 = not applied.

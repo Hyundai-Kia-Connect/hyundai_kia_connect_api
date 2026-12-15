@@ -620,6 +620,12 @@ class ApiImplType1(ApiImpl):
             ),
         )
 
+        off_peak_flag = get_child_value(
+            state,
+            "status.evStatus.reservChargeInfos.offpeakPowerInfo.offPeakPowerFlag",
+        )
+        if off_peak_flag in (0, 1, 2):
+            vehicle.ev_off_peak_power_flag = off_peak_flag
         # offPeakPowerFlag semantics match the apps' vehicle data model:
         # 1 = considering peak time ("off-peak tariffs prioritised"),
         # 2 = only peak time ("off-peak tariffs only"), 0 = not applied.
@@ -1703,6 +1709,14 @@ class ApiImplType1(ApiImpl):
         # fields are filled from the vehicle's current settings (None = leave
         # unchanged).
         _guard_schedule_temperature(options, vehicle)
+        # Flag 0 ("not applied") has no bool form: keep it unless the caller
+        # sets the mode. A later bool on the vehicle (e.g. from the cached CCS2
+        # Mode) means the flag is stale, so it is not kept then.
+        keep_off_peak_flag = (
+            options.off_peak_charge_only_enabled is None
+            and vehicle.ev_off_peak_charge_only_enabled is None
+            and vehicle.ev_off_peak_power_flag == 0
+        )
         _fill_schedule_options_from_vehicle(
             options, vehicle, scopes=("charge", "climate")
         )
@@ -1767,7 +1781,13 @@ class ApiImplType1(ApiImpl):
                 # Flag semantics match the apps' vehicle data model:
                 # 1 = considering peak time ("off-peak tariffs prioritised"),
                 # 2 = only peak time ("off-peak tariffs only"), 0 = not applied.
-                "offPeakPowerFlag": 2 if options.off_peak_charge_only_enabled else 1,
+                "offPeakPowerFlag": (
+                    0
+                    if keep_off_peak_flag
+                    else 2
+                    if options.off_peak_charge_only_enabled
+                    else 1
+                ),
             },
             "reservFlag": 1 if options.charging_enabled else 0,
         }
