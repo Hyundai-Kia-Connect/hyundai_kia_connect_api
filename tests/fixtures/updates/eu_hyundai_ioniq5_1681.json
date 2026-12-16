@@ -1,0 +1,107 @@
+{
+    "_fixture_meta": {
+        "source": "https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/issues/1681",
+        "description": "Hyundai IONIQ 5 EU cached report. Location and odometer omitted. Surrounding polls were only partially reported.",
+        "not_captured": [
+            "location/park",
+            "drvhistory"
+        ]
+    },
+    "implementation": {
+        "region": "Europe",
+        "brand": "Hyundai"
+    },
+    "vehicle": {
+        "id": "VEHICLE-1",
+        "VIN": "TESTVIN0000000001",
+        "engine_type": "EV",
+        "ccu_ccs2_protocol_support": 0
+    },
+    "responses": {
+        "GET /vehicles/VEHICLE-1/ccs2/carstatus/latest": {
+            "body": {
+                "retCode": "S",
+                "resCode": "0000",
+                "resMsg": {
+                    "ServiceNo": "RVS-K",
+                    "lastUpdateTime": "1797209303670",
+                    "state": {
+                        "Vehicle": {
+                            "DrivingReady": 0,
+                            "Drivetrain": {
+                                "Transmission": {
+                                    "ParkingPosition": 0
+                                },
+                                "FuelSystem": {
+                                    "DTE": {
+                                        "EV": 318,
+                                        "Unit": 1,
+                                        "Total": 318
+                                    }
+                                }
+                            },
+                            "Electronics": {
+                                "PowerSupply": {
+                                    "Ignition3": 1,
+                                    "Accessory": 0
+                                },
+                                "Battery": {
+                                    "Charging": {
+                                        "WarningLevel": 0
+                                    },
+                                    "Level": 80,
+                                    "SensorReliability": 0
+                                }
+                            },
+                            "Green": {
+                                "BatteryManagement": {
+                                    "BatteryRemain": {
+                                        "Ratio": 0
+                                    },
+                                    "BatteryConditioning": 0,
+                                    "SoH": {
+                                        "Ratio": 0
+                                    }
+                                },
+                                "ChargingDoor": {
+                                    "State": 1
+                                },
+                                "ChargingInformation": {
+                                    "TargetSoC": {
+                                        "Standard": 100,
+                                        "Quick": 100
+                                    },
+                                    "Charging": {
+                                        "RemainTime": 0,
+                                        "State": 0,
+                                        "RemainTimeUnit": 1
+                                    },
+                                    "ConnectorFastening": {
+                                        "State": 0
+                                    },
+                                    "EstimatedTime": {
+                                        "Quick": 38,
+                                        "ICCB": 380,
+                                        "Standard": 95
+                                    }
+                                }
+                            },
+                            "RemoteControl": {
+                                "SleepMode": 1
+                            },
+                            "Date": "20261214004821.000"
+                        }
+                    }
+                }
+            }
+        },
+        "GET /vehicles/VEHICLE-1/location/park": {
+            "status": 503,
+            "body": null
+        },
+        "POST /vehicles/VEHICLE-1/drvhistory": {
+            "status": 503,
+            "body": null
+        }
+    }
+}
