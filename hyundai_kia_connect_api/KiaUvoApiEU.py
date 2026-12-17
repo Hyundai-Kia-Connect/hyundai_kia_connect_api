@@ -33,6 +33,7 @@ from .const import (
     CHARGE_PORT_ACTION,
     DOMAIN,
     ENGINE_TYPES,
+    LENGTH_KILOMETERS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
 )
@@ -508,8 +509,8 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         state = response["resMsg"]["state"]["Vehicle"]
         self._update_vehicle_properties_ccs2(vehicle, state)
 
-        # A legacy Hyundai poll can show zero charge with positive range.
-        # Surface the conflict as unknown. Never reuse a previous charge.
+        # Keep 0% near empty. The conflicting reports had hundreds of
+        # kilometres remaining (318 km in the capture).
         if (
             BRANDS[self.brand] == BRAND_HYUNDAI
             and vehicle.ccu_ccs2_protocol_support == 0
@@ -518,8 +519,9 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             and vehicle.engine_is_running == 0
             and get_child_value(state, "Electronics.PowerSupply.Ignition3") == 1
             and get_child_value(state, "Green.ChargingInformation.Charging.State") == 0
+            and vehicle.ev_driving_range_unit == LENGTH_KILOMETERS
             and vehicle.ev_driving_range is not None
-            and vehicle.ev_driving_range > 0
+            and vehicle.ev_driving_range >= 100
             and vehicle.ev_driving_range
             == refine_dte_distance(
                 get_child_value(state, "Drivetrain.FuelSystem.DTE.EV"), ev=True

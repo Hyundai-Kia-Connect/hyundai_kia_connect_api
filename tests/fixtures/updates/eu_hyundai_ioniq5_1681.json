@@ -2,10 +2,7 @@
     "_fixture_meta": {
         "source": "https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api/issues/1681",
         "description": "Hyundai IONIQ 5 EU cached report. Location and odometer omitted. Surrounding polls were only partially reported.",
-        "not_captured": [
-            "location/park",
-            "drvhistory"
-        ]
+        "not_captured": ["location/park", "drvhistory"]
     },
     "implementation": {
         "region": "Europe",
