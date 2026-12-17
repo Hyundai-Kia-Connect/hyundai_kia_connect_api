@@ -7,7 +7,9 @@ left, so a passenger-window vent must show as front_left (issue #1655,
 confirmed on an AU EV9 on 7 Dec 2026). The same mapping applies to front
 doors and front seat climate. Rear Row2 is already Left/Right.
 
-Command payloads keep physical-side semantics: flwindow is still the
+The side comes from ``_get_drv_seat_loc``. Captured CCS2 status payloads
+do not include ``drvSeatLoc``; that key is only sent on control requests.
+Command payloads keep physical-side semantics: front_left is still the
 physical front-left window (psgSeatWindow on RHD).
 """
 
@@ -16,7 +18,7 @@ from __future__ import annotations
 import copy
 
 from hyundai_kia_connect_api.ApiImplType1 import ApiImplType1
-from hyundai_kia_connect_api.const import SEAT_LOCATION, SEAT_STATUS
+from hyundai_kia_connect_api.const import SEAT_STATUS
 from hyundai_kia_connect_api.KiaUvoApiAU import KiaUvoApiAU
 from hyundai_kia_connect_api.Vehicle import Vehicle
 from tests.fixture_helpers import load_fixture
@@ -44,7 +46,6 @@ def _state(
     passenger_door_lock=False,
     driver_seat=0,
     passenger_seat=0,
-    drv_seat_loc: str | None = None,
 ) -> dict:
     data = copy.deepcopy(load_fixture(CCS2_FIXTURE_FILES[0]))
     data["Cabin"]["Window"]["Row1"] = {
@@ -59,8 +60,6 @@ def _state(
         "Driver": {"Climate": {"State": driver_seat}},
         "Passenger": {"Climate": {"State": passenger_seat}},
     }
-    if drv_seat_loc is not None:
-        data["drvSeatLoc"] = drv_seat_loc
     return data
 
 
@@ -89,14 +88,15 @@ def test_lhd_type1_keeps_driver_as_front_left() -> None:
     assert vehicle.front_right_window_is_open is True
 
 
-def test_drvseatloc_in_state_overrides_odometer_for_type1() -> None:
-    """If the car reports drvSeatLoc=R, swap even on the Type1/km path."""
+def test_status_drvseatloc_key_does_not_change_type1_sides() -> None:
+    """A drvSeatLoc key in status is not a captured field and is ignored."""
     vehicle = Vehicle(id="test-id")
-    _api_type1()._update_vehicle_properties_ccs2(
-        vehicle, _state(passenger_window=(0, 1), drv_seat_loc="R")
-    )
-    assert vehicle.front_left_window_is_open is True
-    assert vehicle.front_right_window_is_open is False
+    state = _state(passenger_window=(0, 1))
+    state["drvSeatLoc"] = "R"
+    state["Cabin"]["drvSeatLoc"] = "R"
+    _api_type1()._update_vehicle_properties_ccs2(vehicle, state)
+    assert vehicle.front_left_window_is_open is False
+    assert vehicle.front_right_window_is_open is True
 
 
 def test_au_front_doors_and_seats_follow_physical_sides() -> None:
@@ -126,16 +126,9 @@ def test_row1_physical_seat_names_au() -> None:
     api = _api_au()
     vehicle = Vehicle(id="test-id")
     assert api._row1_physical_seat_names(vehicle) == ("Passenger", "Driver")
-    assert api._row1_physical_seat_names(vehicle, {"drvSeatLoc": "L"}) == (
-        "Driver",
-        "Passenger",
-    )
 
 
 def test_row1_physical_seat_names_type1_lhd() -> None:
     api = _api_type1()
     vehicle = Vehicle(id="test-id")
     assert api._row1_physical_seat_names(vehicle) == ("Driver", "Passenger")
-    assert api._resolve_drv_seat_loc(vehicle, {"Cabin": {"drvSeatLoc": "R"}}) == (
-        SEAT_LOCATION.RIGHT
-    )

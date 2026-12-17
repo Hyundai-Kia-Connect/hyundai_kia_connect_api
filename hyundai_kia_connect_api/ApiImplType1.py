@@ -753,7 +753,7 @@ class ApiImplType1(ApiImpl):
 
         # TODO: status.sideMirrorHeat
 
-        row1_left, row1_right = self._row1_physical_seat_names(vehicle, state)
+        row1_left, row1_right = self._row1_physical_seat_names(vehicle)
         vehicle.front_left_seat_status = SEAT_STATUS.get(
             get_child_value(state, f"Cabin.Seat.Row1.{row1_left}.Climate.State")
         )
