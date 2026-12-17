@@ -1,0 +1,79 @@
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+from hyundai_kia_connect_api.const import SEAT_LOCATION
+from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
+from hyundai_kia_connect_api.Token import Token
+from hyundai_kia_connect_api.Vehicle import Vehicle
+from hyundai_kia_connect_api.VehicleManager import VehicleManager
+from tests.fixture_helpers import load_fixture
+
+
+def _token() -> Token:
+    return Token(
+        username="user",
+        password="password",
+        pin="1234",
+        access_token="Bearer access",
+        refresh_token="refresh",
+        device_id="0123456789abcdef0123456789abcdef",
+    )
+
+
+def test_initialize_vehicles_reads_profile_per_vehicle() -> None:
+    manager = VehicleManager(
+        region=1, brand=1, username="user", password="password", pin=""
+    )
+    manager.token = _token()
+    vehicles = [Vehicle(id="VEHICLE-1"), Vehicle(id="VEHICLE-2")]
+    with (
+        patch.object(manager.api, "get_vehicles", return_value=vehicles),
+        patch.object(manager.api, "update_vehicle_profile") as update,
+    ):
+        manager.initialize_vehicles()
+    assert [c.args[1] for c in update.call_args_list] == vehicles
+
+
+def test_profile_read_failure_does_not_break_setup() -> None:
+    manager = VehicleManager(
+        region=1, brand=1, username="user", password="password", pin=""
+    )
+    manager.token = _token()
+    vehicle = Vehicle(id="VEHICLE-1")
+    with (
+        patch.object(manager.api, "get_vehicles", return_value=[vehicle]),
+        patch.object(
+            manager.api, "update_vehicle_profile", side_effect=RuntimeError("boom")
+        ),
+    ):
+        manager.initialize_vehicles()
+    assert manager.vehicles == {vehicle.id: vehicle}
+
+
+def _eu_read(body: dict[str, Any]) -> tuple[Vehicle, MagicMock]:
+    impl = KiaUvoApiEU(1, 1, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=0)
+    with patch.object(impl, "session") as session:
+        session.get.return_value = MagicMock(json=lambda: body)
+        impl.update_vehicle_profile(_token(), vehicle)
+    return vehicle, session
+
+
+def test_eu_profile_driver_seat_location() -> None:
+    vehicle, session = _eu_read(
+        load_fixture("updates/responses/eu_kia_eniro_2021_profile.json")
+    )
+    assert session.get.call_args.args[0].endswith(
+        "/api/v1/spa/vehicles/VEHICLE-1/profile"
+    )
+    assert vehicle.driver_seat_location is SEAT_LOCATION.LEFT
+
+
+def test_eu_profile_unknown_driver_seat_location() -> None:
+    body = {
+        "retCode": "S",
+        "resCode": "0000",
+        "resMsg": {"vinInfo": [{"option": {"drvSeatLoc": "X"}}]},
+    }
+    vehicle, _ = _eu_read(body)
+    assert vehicle.driver_seat_location is None

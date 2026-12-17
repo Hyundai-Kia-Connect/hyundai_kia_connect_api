@@ -13,6 +13,7 @@ from .const import (
     ENGINE_TYPES,
     FUEL_ECONOMY_UNITS,
     PRESSURE_UNITS,
+    SEAT_LOCATION,
     PressureUnit,
 )
 from .utils import float_or_none, get_float, get_safe_local_datetime
@@ -205,6 +206,8 @@ class Vehicle:
     back_left_window_is_open: bool | None = None
     back_right_window_is_open: bool | None = None
     sunroof_is_open: bool | None = None
+
+    driver_seat_location: SEAT_LOCATION | None = None
 
     # Valet Status
     valet_mode_active: bool | None = None

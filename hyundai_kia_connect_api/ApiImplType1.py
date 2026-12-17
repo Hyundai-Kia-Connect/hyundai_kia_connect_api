@@ -39,6 +39,7 @@ from .const import (
     ORDER_STATUS,
     PRESSURE_SCALES,
     SEAT_LOCATION,
+    SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
     VALET_MODE_ACTION,
@@ -234,6 +235,25 @@ class ApiImplType1(ApiImpl):
         vehicle.supports.valet_mode = True
         vehicle.supports.svm = False
         return vehicle
+
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        url = self.SPA_API_URL + "vehicles/" + vehicle.id + "/profile"
+        response = self.session.get(
+            url,
+            headers=self._get_authenticated_headers(
+                token, vehicle.ccu_ccs2_protocol_support
+            ),
+        ).json()
+        _LOGGER.debug(f"{DOMAIN} - get_vehicle_profile response: {response}")
+        _check_response_for_errors(response)
+        self._update_vehicle_profile_properties(vehicle, response.get("resMsg"))
+
+    def _update_vehicle_profile_properties(
+        self, vehicle: Vehicle, profile: dict[str, Any]
+    ) -> None:
+        vehicle.driver_seat_location = SEAT_LOCATIONS.get(
+            get_child_value(profile, "vinInfo.0.option.drvSeatLoc")
+        )
 
     def _get_time_from_string(self, value: Any, timesection: Any) -> dt.time | None:
         if value is None:
