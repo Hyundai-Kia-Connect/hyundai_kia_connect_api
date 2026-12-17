@@ -195,6 +195,14 @@ class CONNECTOR_FASTENING_STATE(IntEnum):
     # unreported or out-of-range value holds as None.
 
 
+# Off-peak charging mode, reported and written as offPeakPowerFlag. Matches the
+# apps' vehicle data model: 1 = considering peak time, 2 = only peak time.
+class OFF_PEAK_POWER_MODE(IntEnum):
+    NOT_APPLIED = 0
+    PRIORITISED = 1  # off-peak tariffs prioritised
+    ONLY = 2  # off-peak tariffs only
+
+
 class CHARGING_CONNECTOR_LOCK_STATE(IntEnum):
     IDLE = 0
     UNLOCKED = 1

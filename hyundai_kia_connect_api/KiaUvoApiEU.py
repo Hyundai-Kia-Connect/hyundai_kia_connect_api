@@ -33,6 +33,7 @@ from .const import (
     CHARGE_PORT_ACTION,
     DOMAIN,
     ENGINE_TYPES,
+    OFF_PEAK_POWER_MODE,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
 )
@@ -1032,11 +1033,11 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             state,
             "vehicleStatus.evStatus.reservChargeInfos.offpeakPowerInfo.offPeakPowerFlag",
         )
-        if off_peak_flag in (0, 1, 2):
-            vehicle.ev_off_peak_power_flag = off_peak_flag
-        # offPeakPowerFlag semantics match the apps' vehicle data model:
-        # 1 = considering peak time ("off-peak tariffs prioritised"),
-        # 2 = only peak time ("off-peak tariffs only"), 0 = not applied.
+        # Absent or out-of-range holds as None, never a stale earlier value.
+        try:
+            vehicle.ev_off_peak_power_mode = OFF_PEAK_POWER_MODE(off_peak_flag)
+        except ValueError:
+            vehicle.ev_off_peak_power_mode = None
         if get_child_value(
             state,
             "vehicleStatus.evStatus.reservChargeInfos.offpeakPowerInfo.offPeakPowerFlag",
