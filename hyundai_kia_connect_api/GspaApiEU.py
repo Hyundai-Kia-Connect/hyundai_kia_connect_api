@@ -447,6 +447,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             f"&redirect_uri={redirect_uri}&lang=en&state=ccsp&country=de"
         )
         auth_resp = s.get(auth_url, allow_redirects=True)
+        self._raise_for_server_error(auth_resp, "IDPConnect authorize")
         if "abusing" in auth_resp.text.lower() or "/error?status=400" in auth_resp.url:
             raise AuthenticationBlockedError(
                 "IDPConnect authorize was blocked by the WAF ('abusing request'). "
@@ -455,6 +456,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
 
         # Step 2: RSA public key
         resp = s.get(f"{host}/auth/api/v1/accounts/certs")
+        self._raise_for_server_error(resp, "RSA certs")
         if resp.status_code != 200:
             raise AuthenticationCertificateError(
                 f"API error: failed to fetch RSA certs: HTTP {resp.status_code}. "
@@ -491,6 +493,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             },
             allow_redirects=False,
         )
+        self._raise_for_server_error(resp, "Signin")
         if resp.status_code != 302:
             raise AuthenticationSigninError(
                 f"Signin failed: HTTP {resp.status_code}. Check username and password."
@@ -744,11 +747,14 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
 
         CCI flow: POST v2/auth/token-refresh with the full token set,
         then re-exchange the CCS token. Falls back to full login if
-        the refresh token is missing or the exchange fails.
+        the refresh token is missing or the exchange fails, except on a
+        server error (5xx), which is raised.
         """
         if token.cci_access_token or getattr(token, "non_ccs_token", None):
             try:
                 return self._refresh_cci_token(token)
+            except ServiceTemporaryUnavailable:
+                raise
             except Exception as ex:
                 if "4111" in str(ex):
                     # 4111 = credentials expired; the refresh_token itself is
@@ -816,6 +822,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 json=body,
                 timeout=(5, 30),
             )
+        self._raise_for_server_error(resp, "CCI token refresh")
         if resp.status_code != 200:
             raise AuthenticationError(
                 f"CCI token refresh failed: HTTP {resp.status_code} — {resp.text[:200]}"
@@ -1743,7 +1750,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         outside_temp_unit = get_child_value(state, "Cabin.HVAC.OutsideTemperature.Unit")
         vehicle.outside_temperature = (
             outside_temp,
-            TEMPERATURE_UNITS[outside_temp_unit],
+            TEMPERATURE_UNITS.get(outside_temp_unit),
         )
 
         defrost_is_on = get_child_value(state, "Body.Windshield.Front.Defog.State")
@@ -1772,18 +1779,18 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             vehicle.back_window_heater_is_on = True
 
         row1_left, row1_right = self._row1_physical_seat_names(vehicle, state)
-        vehicle.front_left_seat_status = SEAT_STATUS[
+        vehicle.front_left_seat_status = SEAT_STATUS.get(
             get_child_value(state, f"Cabin.Seat.Row1.{row1_left}.Climate.State")
-        ]
-        vehicle.front_right_seat_status = SEAT_STATUS[
+        )
+        vehicle.front_right_seat_status = SEAT_STATUS.get(
             get_child_value(state, f"Cabin.Seat.Row1.{row1_right}.Climate.State")
-        ]
-        vehicle.rear_left_seat_status = SEAT_STATUS[
+        )
+        vehicle.rear_left_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row2.Left.Climate.State")
-        ]
-        vehicle.rear_right_seat_status = SEAT_STATUS[
+        )
+        vehicle.rear_right_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row2.Right.Climate.State")
-        ]
+        )
 
         vehicle.front_left_door_is_open = get_child_value(
             state, f"Cabin.Door.Row1.{row1_left}.Open"
@@ -2125,7 +2132,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.Electric.SmartGrid.RealTimePower"
         )
         if ev_charging_power is not None:
-            vehicle.ev_charging_power = float(ev_charging_power)
+            vehicle.ev_charging_power = float_or_none(ev_charging_power)
         vehicle.ev_v2l_discharge_limit = get_child_value(
             state, "Green.Electric.SmartGrid.VehicleToLoad.DischargeLimitation.SoC"
         )
@@ -2181,7 +2188,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 state, "Green.Reservation.Departure.Schedule1.HVAC.Temperature.Unit"
             )
             vehicle.ev_first_departure_climate_temperature = (
-                float(departure1_hvac_temp),
+                float_or_none(departure1_hvac_temp),
                 TEMPERATURE_UNITS.get(departure1_unit, TEMPERATURE_UNITS[0]),
             )
         departure2_hvac_temp = get_child_value(
@@ -2192,7 +2199,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 state, "Green.Reservation.Departure.Schedule2.HVAC.Temperature.Unit"
             )
             vehicle.ev_second_departure_climate_temperature = (
-                float(departure2_hvac_temp),
+                float_or_none(departure2_hvac_temp),
                 TEMPERATURE_UNITS.get(departure2_unit, TEMPERATURE_UNITS[0]),
             )
 
@@ -2453,7 +2460,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.BatteryManagement.BatteryPackVoltage"
         )
         if bat_pack_voltage is not None:
-            vehicle.ev_battery_pack_voltage = int(bat_pack_voltage)
+            vehicle.ev_battery_pack_voltage = int_or_none(bat_pack_voltage)
 
         chiller_rpm = get_child_value(state, "Green.BatteryManagement.ChillerRPM")
         if chiller_rpm is not None:
@@ -2467,12 +2474,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             bat_temp_max = bat_temp_max.get("Raw")
         if bat_temp_min is not None:
             vehicle.ev_battery_temperature_min = (
-                int(bat_temp_min),
+                int_or_none(bat_temp_min),
                 TEMPERATURE_UNITS[0],
             )
         if bat_temp_max is not None:
             vehicle.ev_battery_temperature_max = (
-                int(bat_temp_max),
+                int_or_none(bat_temp_max),
                 TEMPERATURE_UNITS[0],
             )
 
@@ -2485,7 +2492,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
         if bat_water_temp is not None:
             vehicle.ev_battery_water_temperature = (
-                int(bat_water_temp),
+                int_or_none(bat_water_temp),
                 TEMPERATURE_UNITS[0],
             )
 
@@ -2502,17 +2509,19 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.PowerConsumption.Moment.ClimateAirConditioning"
         )
         if ev_power_ac is not None:
-            vehicle.ev_power_consumption_air_conditioning = float(ev_power_ac)
+            vehicle.ev_power_consumption_air_conditioning = float_or_none(ev_power_ac)
         ev_power_cooling = get_child_value(
             state, "Green.PowerConsumption.Moment.BatteryCooling"
         )
         if ev_power_cooling is not None:
-            vehicle.ev_power_consumption_battery_cooling = float(ev_power_cooling)
+            vehicle.ev_power_consumption_battery_cooling = float_or_none(
+                ev_power_cooling
+            )
         ev_power_heater = get_child_value(
             state, "Green.PowerConsumption.Moment.BatteryHeater"
         )
         if ev_power_heater is not None:
-            vehicle.ev_power_consumption_battery_heater = float(ev_power_heater)
+            vehicle.ev_power_consumption_battery_heater = float_or_none(ev_power_heater)
 
         winter_mode = get_child_value(
             state, "Green.BatteryManagement.WinterModeOperation"
@@ -2547,12 +2556,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.Electric.SmartGrid.TotalPowerConsumption"
         )
         if total_consumed is not None:
-            vehicle.total_power_consumed = float(total_consumed)
+            vehicle.total_power_consumed = float_or_none(total_consumed)
         total_regen = get_child_value(
             state, "Green.Electric.SmartGrid.TotalPowerRegeneration"
         )
         if total_regen is not None:
-            vehicle.total_power_regenerated = float(total_regen)
+            vehicle.total_power_regenerated = float_or_none(total_regen)
 
         # Charging.State 0 or a disconnected connector block a stale
         # RemainTime (kia_uvo #2094).

@@ -326,6 +326,7 @@ def test_reconnect_calls_check_and_refresh_token(monkeypatch):
 
     monkeypatch.setattr(const_mod, "MQTT_PUSH_RECONNECT_INITIAL_DELAY", 0.01)
     monkeypatch.setattr(const_mod, "MQTT_PUSH_RECONNECT_MAX_DELAY", 0.01)
+    monkeypatch.setattr(const_mod, "MQTT_PUSH_CONNECT_TIMEOUT", 0.01)
 
     attempts = {"n": 0}
 
@@ -631,6 +632,36 @@ def test_reconnect_success_returns_after_first_cycle(monkeypatch):
     thread = _new_reconnect_thread(before)
     thread.join(timeout=2.0)
     assert not thread.is_alive()
+    assert vm.is_push_connected is True
+
+
+def test_reconnect_waits_for_connack_before_judging_attempt(monkeypatch):
+    vm = _make_vm()
+    vm._ensure_push_session()
+    vm._push_session._vehicle_ids = {"careu1"}
+    vm._push_session._refresh_fn = lambda: None
+    from hyundai_kia_connect_api import const as const_mod
+
+    monkeypatch.setattr(const_mod, "MQTT_PUSH_RECONNECT_INITIAL_DELAY", 0.01)
+    monkeypatch.setattr(const_mod, "MQTT_PUSH_RECONNECT_MAX_DELAY", 0.01)
+
+    class _DelayedConnack(FakeTransport):
+        def connect(self):
+            # paho reports CONNACK on its network thread after connect() returns
+            def connack():
+                self.connected = True
+                self.on_connect()
+
+            threading.Timer(0.05, connack).start()
+
+    FakeTransport.instances = []
+    monkeypatch.setattr(session_module, "MqttTransport", _DelayedConnack)
+    before = _reconnect_thread_idents()
+    vm._push_session._on_push_disconnect("unexpected (rc=141)")
+    thread = _new_reconnect_thread(before)
+    thread.join(timeout=2.0)
+    assert not thread.is_alive()
+    assert len(FakeTransport.instances) == 1
     assert vm.is_push_connected is True
 
 
