@@ -447,6 +447,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             f"&redirect_uri={redirect_uri}&lang=en&state=ccsp&country=de"
         )
         auth_resp = s.get(auth_url, allow_redirects=True)
+        self._raise_for_server_error(auth_resp, "IDPConnect authorize")
         if "abusing" in auth_resp.text.lower() or "/error?status=400" in auth_resp.url:
             raise AuthenticationBlockedError(
                 "IDPConnect authorize was blocked by the WAF ('abusing request'). "
@@ -455,6 +456,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
 
         # Step 2: RSA public key
         resp = s.get(f"{host}/auth/api/v1/accounts/certs")
+        self._raise_for_server_error(resp, "RSA certs")
         if resp.status_code != 200:
             raise AuthenticationCertificateError(
                 f"API error: failed to fetch RSA certs: HTTP {resp.status_code}. "
@@ -491,6 +493,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             },
             allow_redirects=False,
         )
+        self._raise_for_server_error(resp, "Signin")
         if resp.status_code != 302:
             raise AuthenticationSigninError(
                 f"Signin failed: HTTP {resp.status_code}. Check username and password."
@@ -744,11 +747,14 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
 
         CCI flow: POST v2/auth/token-refresh with the full token set,
         then re-exchange the CCS token. Falls back to full login if
-        the refresh token is missing or the exchange fails.
+        the refresh token is missing or the exchange fails, except on a
+        server error (5xx), which is raised.
         """
         if token.cci_access_token or getattr(token, "non_ccs_token", None):
             try:
                 return self._refresh_cci_token(token)
+            except ServiceTemporaryUnavailable:
+                raise
             except Exception as ex:
                 if "4111" in str(ex):
                     # 4111 = credentials expired; the refresh_token itself is
@@ -816,6 +822,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 json=body,
                 timeout=(5, 30),
             )
+        self._raise_for_server_error(resp, "CCI token refresh")
         if resp.status_code != 200:
             raise AuthenticationError(
                 f"CCI token refresh failed: HTTP {resp.status_code} — {resp.text[:200]}"

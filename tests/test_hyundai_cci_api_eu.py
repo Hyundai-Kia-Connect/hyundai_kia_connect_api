@@ -74,7 +74,7 @@ def _cci_session(certs_resp: MagicMock, signin_resp: MagicMock) -> MagicMock:
     WAF-detection check in _login_with_password does not trigger.
     """
     authorize_resp = MagicMock(
-        text="", url="https://idpconnect-eu.hyundai.com/authorize"
+        status_code=200, text="", url="https://idpconnect-eu.hyundai.com/authorize"
     )
     session = MagicMock()
     session.get.side_effect = [authorize_resp, certs_resp]
@@ -99,7 +99,7 @@ def test_login_with_password_certs_endpoint_fails():
         stack.enter_context(
             patch(
                 "hyundai_kia_connect_api.GspaApiEU.ApiImplSession",
-                return_value=_cci_session(MagicMock(status_code=500), MagicMock()),
+                return_value=_cci_session(MagicMock(status_code=404), MagicMock()),
             )
         )
         for p in _mock_crypto():
@@ -211,6 +211,7 @@ def test_login_with_password_waf_block_detected():
     """Authorize returns the WAF block page -> AuthenticationError with #1273 ref."""
     api = _make_hyundai_api()
     authorize_resp = MagicMock(
+        status_code=200,
         text="It was classified as an abusing request and blocked",
         url="https://idpconnect-eu.hyundai.com/error?status=400",
     )
