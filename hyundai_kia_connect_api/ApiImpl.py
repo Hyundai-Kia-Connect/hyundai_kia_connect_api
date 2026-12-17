@@ -748,6 +748,18 @@ class ApiImpl:
             return SEAT_LOCATION.RIGHT
         return SEAT_LOCATION.LEFT
 
+    def _row1_physical_seat_names(self, vehicle: Vehicle) -> tuple[str, str]:
+        """CCS2 Row1 names for the physical (left, right) sides.
+
+        Window, door and seat Row1 blocks are keyed Driver/Passenger.
+        ``front_left_*`` / ``front_right_*`` are physical sides.
+        ``drvSeatLoc`` is sent on control requests and is not a status
+        field, so the side comes from ``_get_drv_seat_loc``.
+        """
+        if self._get_drv_seat_loc(vehicle) == SEAT_LOCATION.RIGHT:
+            return "Passenger", "Driver"
+        return "Driver", "Passenger"
+
     def set_windows_state(
         self, token: Token, vehicle: Vehicle, options: WindowRequestOptions
     ) -> str:
