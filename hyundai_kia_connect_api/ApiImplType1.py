@@ -1,6 +1,7 @@
 """ApiImplType1.py"""
 
 import base64
+import dataclasses
 import datetime as dt
 import functools
 import logging
@@ -36,6 +37,7 @@ from .const import (
     DOMAIN,
     ENGINE_TYPES,
     ENGINE_TYPES_BY_VEHICLE_TYPE,
+    OFF_PEAK_POWER_MODE,
     ORDER_STATUS,
     PRESSURE_SCALES,
     SEAT_LOCATION,
@@ -291,6 +293,27 @@ class ApiImplType1(ApiImpl):
         AU and CN override this to omit the CCS2 protocol-support value.
         """
         return self._get_authenticated_headers(token, vehicle.ccu_ccs2_protocol_support)
+
+    @staticmethod
+    def _set_off_peak_from_flag(vehicle: Vehicle, flag: Any) -> None:
+        """Set the off-peak mode and its bool form from one legacy flag.
+
+        The newest legacy status always wins: both fields come from the same
+        value, so an older bool cannot outlive a newer mode. Out-of-range
+        values clear both. An absent flag (None) clears the mode only: it says
+        nothing about a bool that may come from the cached CCS2 status.
+        """
+        try:
+            mode: OFF_PEAK_POWER_MODE | None = OFF_PEAK_POWER_MODE(flag)
+        except ValueError:
+            mode = None
+        vehicle.ev_off_peak_power_mode = mode
+        if flag is not None:
+            vehicle.ev_off_peak_charge_only_enabled = (
+                mode == OFF_PEAK_POWER_MODE.ONLY
+                if mode in (OFF_PEAK_POWER_MODE.PRIORITISED, OFF_PEAK_POWER_MODE.ONLY)
+                else None
+            )
 
     def _update_vehicle_properties(
         self, vehicle: Vehicle, state: dict[str, Any]
@@ -620,29 +643,11 @@ class ApiImplType1(ApiImpl):
             ),
         )
 
-        # offPeakPowerFlag semantics match the apps' vehicle data model:
-        # 1 = considering peak time ("off-peak tariffs prioritised"),
-        # 2 = only peak time ("off-peak tariffs only"), 0 = not applied.
-        if get_child_value(
+        off_peak_flag = get_child_value(
             state,
             "status.evStatus.reservChargeInfos.offpeakPowerInfo.offPeakPowerFlag",
-        ):
-            if (
-                get_child_value(
-                    state,
-                    "status.evStatus.reservChargeInfos.offpeakPowerInfo.offPeakPowerFlag",
-                )
-                == 2
-            ):
-                vehicle.ev_off_peak_charge_only_enabled = True
-            elif (
-                get_child_value(
-                    state,
-                    "status.evStatus.reservChargeInfos.offpeakPowerInfo.offPeakPowerFlag",
-                )
-                == 1
-            ):
-                vehicle.ev_off_peak_charge_only_enabled = False
+        )
+        self._set_off_peak_from_flag(vehicle, off_peak_flag)
 
         vehicle.washer_fluid_warning_is_on = get_child_value(
             state, "status.washerFluidStatus"
@@ -1702,7 +1707,20 @@ class ApiImplType1(ApiImpl):
         # Combined path: both scopes are always sent in one payload; None
         # fields are filled from the vehicle's current settings (None = leave
         # unchanged).
+        # Work on a copy: the filling below mutates options, and the device-id
+        # retry reuses the caller's object (a filled False would read as an
+        # explicit choice and lose a saved NOT_APPLIED).
+        options = dataclasses.replace(options)
         _guard_schedule_temperature(options, vehicle)
+        # NOT_APPLIED has no bool form: keep it unless the caller sets the mode.
+        # Each legacy status sets mode and bool together, so a bool next to
+        # NOT_APPLIED can only come from a later cached CCS2 Mode (2/3), which
+        # means the stored mode is stale and is not kept then.
+        keep_off_peak_mode = (
+            options.off_peak_charge_only_enabled is None
+            and vehicle.ev_off_peak_charge_only_enabled is None
+            and vehicle.ev_off_peak_power_mode == OFF_PEAK_POWER_MODE.NOT_APPLIED
+        )
         _fill_schedule_options_from_vehicle(
             options, vehicle, scopes=("charge", "climate")
         )
@@ -1764,10 +1782,14 @@ class ApiImplType1(ApiImpl):
                         "time": off_peak_start.strftime("%I%M"),
                     },
                 },
-                # Flag semantics match the apps' vehicle data model:
-                # 1 = considering peak time ("off-peak tariffs prioritised"),
-                # 2 = only peak time ("off-peak tariffs only"), 0 = not applied.
-                "offPeakPowerFlag": 2 if options.off_peak_charge_only_enabled else 1,
+                # Values are OFF_PEAK_POWER_MODE (0 / 1 / 2).
+                "offPeakPowerFlag": (
+                    0
+                    if keep_off_peak_mode
+                    else 2
+                    if options.off_peak_charge_only_enabled
+                    else 1
+                ),
             },
             "reservFlag": 1 if options.charging_enabled else 0,
         }

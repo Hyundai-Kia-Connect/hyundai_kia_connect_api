@@ -12,6 +12,7 @@ from .const import (
     DISTANCE_UNITS,
     ENGINE_TYPES,
     FUEL_ECONOMY_UNITS,
+    OFF_PEAK_POWER_MODE,
     PRESSURE_UNITS,
     PressureUnit,
 )
@@ -501,6 +502,7 @@ class Vehicle:
     ev_off_peak_start_time: datetime.time | None = None
     ev_off_peak_end_time: datetime.time | None = None
     ev_off_peak_charge_only_enabled: bool | None = None
+    ev_off_peak_power_mode: OFF_PEAK_POWER_MODE | None = None
 
     ev_schedule_charge_enabled: bool | None = None
 
