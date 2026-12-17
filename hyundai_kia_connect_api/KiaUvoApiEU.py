@@ -33,6 +33,7 @@ from .const import (
     CHARGE_PORT_ACTION,
     DOMAIN,
     ENGINE_TYPES,
+    LENGTH_KILOMETERS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
 )
@@ -56,6 +57,7 @@ from .utils import (
     normalize_battery_soc,
     normalize_battery_soh,
     parse_datetime,
+    refine_dte_distance,
 )
 from .Vehicle import (
     Vehicle,
@@ -514,6 +516,26 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
 
         state = response["resMsg"]["state"]["Vehicle"]
         self._update_vehicle_properties_ccs2(vehicle, state)
+
+        # Keep 0% near empty. The conflicting reports had hundreds of
+        # kilometres remaining (318 km in the capture).
+        if (
+            BRANDS[self.brand] == BRAND_HYUNDAI
+            and vehicle.ccu_ccs2_protocol_support == 0
+            and vehicle.engine_type == ENGINE_TYPES.EV
+            and vehicle.ev_battery_percentage == 0
+            and vehicle.engine_is_running == 0
+            and get_child_value(state, "Electronics.PowerSupply.Ignition3") == 1
+            and get_child_value(state, "Green.ChargingInformation.Charging.State") == 0
+            and vehicle.ev_driving_range_unit == LENGTH_KILOMETERS
+            and vehicle.ev_driving_range is not None
+            and vehicle.ev_driving_range >= 100
+            and vehicle.ev_driving_range
+            == refine_dte_distance(
+                get_child_value(state, "Drivetrain.FuelSystem.DTE.EV"), ev=True
+            )
+        ):
+            vehicle.ev_battery_percentage = None
 
         # The status response embeds a stale cached location.
         # Override it with the more current /location/park endpoint.
