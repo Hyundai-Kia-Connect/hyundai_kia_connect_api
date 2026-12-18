@@ -6,6 +6,18 @@
         'method': 'POST',
         'url': 'https://mybluelink.ca/tods/api/vhcllst',
       }),
+      dict({
+        'method': 'POST',
+        'url': 'https://mybluelink.ca/tods/api/sltvhcl',
+      }),
+      dict({
+        'method': 'POST',
+        'url': 'https://mybluelink.ca/tods/api/sltvhcl',
+      }),
+      dict({
+        'method': 'POST',
+        'url': 'https://mybluelink.ca/tods/api/sltvhcl',
+      }),
     ]),
     'refresh_vehicles': list([
     ]),
@@ -78,6 +90,10 @@
       dict({
         'method': 'POST',
         'url': 'https://kiaconnect.ca/tods/api/vhcllst',
+      }),
+      dict({
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/sltvhcl',
       }),
     ]),
     'refresh_vehicles': list([
