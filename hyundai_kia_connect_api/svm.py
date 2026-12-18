@@ -81,6 +81,55 @@ def _parse_door_open(door_open: dict[str, Any] | None) -> dict[str, bool | None]
     }
 
 
+def parse_svm_timestamp(value: Any) -> dt.datetime | None:
+    """Parse an SVM capture timestamp into an aware UTC datetime.
+
+    Shapes seen in the responses: 14-digit ``yyyyMMddHHmmss`` strings
+    (assumed UTC) and epoch numbers (seconds or milliseconds, told apart by
+    magnitude rather than by field name). The location endpoints append
+    ``.mmm`` milliseconds — ``yyyyMMddHHmmss.mmm``. ISO 8601 strings are
+    accepted as a fallback. Returns None for anything unparsable.
+    """
+    if value is None:
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        try:
+            seconds = int(value)
+        except (TypeError, ValueError, OverflowError):
+            return None
+        if seconds > 1e12:  # epoch ms — checked by magnitude, not by field name
+            seconds //= 1000
+        try:
+            return dt.datetime.fromtimestamp(seconds, tz=dt.UTC)
+        except (OverflowError, OSError, ValueError):
+            return None
+    if isinstance(value, str):
+        if len(value) == 14 and value.isdigit():
+            try:
+                return dt.datetime.strptime(value, "%Y%m%d%H%M%S").replace(
+                    tzinfo=dt.UTC
+                )
+            except ValueError:
+                return None
+        if (
+            len(value) == 18
+            and value[:14].isdigit()
+            and value[14] == "."
+            and value[15:].isdigit()
+        ):
+            try:
+                return dt.datetime.strptime(value, "%Y%m%d%H%M%S.%f").replace(
+                    tzinfo=dt.UTC
+                )
+            except ValueError:
+                return None
+        try:
+            return dt.datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
+
+
 @dataclass
 class SVMDetails:
     image_bytes: bytes
@@ -100,6 +149,20 @@ class SVMDetails:
     # on some regions, None when absent or malformed.
     valid_angle_of_view: tuple[float, ...] | None = None
     raw_metadata: dict[str, Any] | None = None
+
+
+def svm_is_fresh(
+    details: SVMDetails,
+    baseline_time: dt.datetime | None,
+    baseline_raw: str | None,
+) -> bool:
+    """Return True if ``details`` is newer than the baseline capture."""
+    if details.captured_at is not None and baseline_time is not None:
+        return details.captured_at > baseline_time
+    if details.captured_at_raw is not None and baseline_raw is not None:
+        return details.captured_at_raw != baseline_raw
+    # Without any timestamp we cannot determine freshness.
+    return False
 
 
 def redact_svm_metadata(data: dict[str, Any], *, gps: bool = True) -> dict[str, Any]:

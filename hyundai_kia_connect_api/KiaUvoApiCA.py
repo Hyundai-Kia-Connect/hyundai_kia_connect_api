@@ -50,14 +50,28 @@ from .exceptions import (
     AuthenticationInvalidCredentialsError,
     AuthenticationTokenExpiredError,
     InvalidAPIResponseError,
+    RequestTimeoutError,
+    SafetyAcknowledgmentError,
     UnsupportedControlError,
+)
+from .svm import (
+    SVMDetails,
+    _parse_bool,
+    _parse_door_open,
+    _parse_float_list,
+    _parse_image_sizes,
+    parse_svm_timestamp,
+    redact_svm_metadata,
+    svm_is_fresh,
 )
 from .Token import Token
 from .utils import (
     detect_timezone_for_date,
+    float_or_none,
     get_child_value,
     get_hex_temp_into_index,
     get_index_into_hex_temp,
+    int_or_none,
     normalize_battery_soc,
     offset_from_tz,
     parse_datetime,
@@ -97,6 +111,80 @@ def _reservation_time_body(value: dt.time) -> dict[str, Any]:
         "time": value.strftime("%I%M"),
         "timeSection": 1 if value >= dt.time(12, 0) else 0,
     }
+
+
+def _parse_svm_location(location: dict[str, Any]) -> SVMDetails | None:
+    """Parse one ``result.svmLocations`` entry; None when it carries no image.
+
+    rfc/lastmcrsvm returns the captures the server stores for the vehicle:
+    ``svmImage`` (base64 JPEG panorama), ``utcTime`` and the ``imageSize``
+    array (panorama followed by each camera segment's width). The other
+    metadata blocks (coord, doorOpen, ...) are parsed when present and left
+    None when the CA backend does not send them.
+    """
+    image_b64 = location.get("svmImage")
+    if not isinstance(image_b64, str) or not image_b64:
+        return None
+    try:
+        image_bytes = base64.b64decode(image_b64)
+    except (ValueError, TypeError):
+        return None
+    if not image_bytes:
+        return None
+
+    captured_at_raw = location.get("utcTime")
+    image_size, image_sizes = _parse_image_sizes(location.get("imageSize"))
+
+    return SVMDetails(
+        image_bytes=image_bytes,
+        captured_at=parse_svm_timestamp(captured_at_raw),
+        captured_at_raw=None if captured_at_raw is None else str(captured_at_raw),
+        latitude=float_or_none(get_child_value(location, "coord.lat")),
+        longitude=float_or_none(get_child_value(location, "coord.lon")),
+        heading=int_or_none(get_child_value(location, "head")),
+        speed=(
+            float_or_none(get_child_value(location, "speed.value")),
+            get_child_value(location, "speed.unit"),
+        ),
+        door_open=_parse_door_open(location.get("doorOpen")),
+        trunk_open=_parse_bool(location.get("trunkOpen")),
+        image_size=image_size,
+        image_sizes=image_sizes,
+        valid_angle_of_view=_parse_float_list(location.get("validAngleofView")),
+        # Keep the full entry for advanced consumers, with the base64 image
+        # redacted so the bytes are not held twice; coordinates are preserved
+        # (the typed fields above already carry them).
+        raw_metadata=redact_svm_metadata(location, gps=False),
+    )
+
+
+def parse_svm_response(response: dict[str, Any]) -> SVMDetails:
+    """Parse a rfc/lastmcrsvm response into SVMDetails for the newest capture.
+
+    The server lists captures newest first; the newest entry that parses a
+    timestamp wins, and when no entry carries one the server order decides.
+    Entries without a decodable image are skipped.
+
+    Raises:
+        APIError: when the response holds no capture with an image.
+    """
+    locations = get_child_value(response, "result.svmLocations") or []
+    parsed = [
+        details
+        for location in locations
+        if isinstance(location, dict)
+        and (details := _parse_svm_location(location)) is not None
+    ]
+    if not parsed:
+        raise APIError("No SVM captures available for this vehicle")
+
+    newest = parsed[0]
+    for details in parsed[1:]:
+        if details.captured_at is not None and (
+            newest.captured_at is None or details.captured_at > newest.captured_at
+        ):
+            newest = details
+    return newest
 
 
 def create_session_ticket_context() -> ssl.SSLContext:
@@ -291,6 +379,9 @@ class KiaUvoApiCA(ApiImpl):
     temperature_range_c_old = tuple(x * 0.5 for x in range(32, 64))
     temperature_range_c_new = tuple(x * 0.5 for x in range(28, 64))
     temperature_range_model_year = 2020
+    _SVM_POLL_INTERVAL_SECONDS = 15
+    _SVM_POLL_TIMEOUT_SECONDS = 120
+    _SVM_INITIAL_WAIT_SECONDS = 15
 
     def __init__(self, region: int, brand: int, language: str) -> None:
         self.LANGUAGE: str = language
@@ -725,7 +816,7 @@ class KiaUvoApiCA(ApiImpl):
             )
             vehicle.supports.window_control = False
             vehicle.supports.valet_mode = False
-            vehicle.supports.svm = False
+            vehicle.supports.svm = self._has_svm_feature(token, vehicle)
             result.append(vehicle)
         return result
 
@@ -1689,6 +1780,131 @@ class KiaUvoApiCA(ApiImpl):
         _LOGGER.debug(f"{DOMAIN} - Received reschargeset response {response_json}")
         self._check_response_for_errors(response_json)
         return response.headers["transactionId"]
+
+    def _svm_headers(self, token: Token, vehicle: Vehicle) -> dict[str, str | None]:
+        """Headers for the vehicle-scoped SVM calls: access token + vehicle id."""
+        headers = self.API_HEADERS.copy()
+        headers["accessToken"] = token.access_token
+        headers["vehicleId"] = vehicle.id
+        return headers
+
+    def _has_svm_feature(self, token: Token, vehicle: Vehicle) -> bool:
+        """True when the car's feature list advertises ParkingSvm.
+
+        sltvhcl carries the per-vehicle feature flags the app gates its
+        Surround View menu on (featuresModel.features[].features[] with
+        featureName ParkingSvm). The flag is what makes this per-vehicle
+        rather than per-region. Any failure leaves it off: capability
+        detection must never break vehicle setup.
+        """
+        url = self.API_URL + "sltvhcl"
+        try:
+            response = self.sessions.post(
+                url, headers=self._svm_headers(token, vehicle)
+            )
+            response_json = response.json()
+            self._check_response_for_errors(response_json)
+        except Exception:
+            _LOGGER.debug(f"{DOMAIN} - sltvhcl SVM feature probe failed", exc_info=True)
+            return False
+        categories = (
+            get_child_value(response_json, "result.featuresModel.features") or []
+        )
+        for category in categories:
+            if not isinstance(category, dict):
+                continue
+            for feature in category.get("features") or []:
+                if (
+                    isinstance(feature, dict)
+                    and feature.get("featureName") == "ParkingSvm"
+                ):
+                    return True
+        return False
+
+    def get_svm_details(self, token: Token, vehicle: Vehicle) -> SVMDetails:
+        """Return the latest stored SVM capture and its metadata.
+
+        POST rfc/lastmcrsvm lists the captures the server holds for the
+        vehicle; the newest one is parsed into SVMDetails. This is a cached
+        read — the car is not contacted and does not wake.
+        """
+        url = self.API_URL + "rfc/lastmcrsvm"
+        response = self.sessions.post(url, headers=self._svm_headers(token, vehicle))
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        _LOGGER.debug(
+            f"{DOMAIN} - get_svm_details response: {redact_svm_metadata(response_json)}"
+        )
+        return parse_svm_response(response_json)
+
+    def request_svm_capture(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        acknowledged_warning: bool = False,
+    ) -> SVMDetails:
+        """Trigger a fresh SVM capture and return the resulting image.
+
+        The official app verifies the PIN (vrfypin) and then POSTs
+        rfc/fndmcrsvm with only the access token and the vehicle id; the
+        server wakes the car, takes the capture and stores it, and the new
+        image is read back through get_svm_details.
+
+        Raises:
+            SafetyAcknowledgmentError: acknowledged_warning is False.
+            APIError: the server refused the request. A capture that is
+                already pending carries its own error code, which is not
+                mapped to DuplicateRequestError yet.
+            RequestTimeoutError: no new capture appeared within the timeout.
+        """
+        if not acknowledged_warning:
+            raise SafetyAcknowledgmentError(
+                "request_svm_capture requires acknowledged_warning=True"
+            )
+
+        # Freshness baseline; a car with no stored capture yet has none, and
+        # then any capture the poll returns counts as new.
+        baseline_time: dt.datetime | None = None
+        baseline_raw: str | None = None
+        try:
+            baseline = self.get_svm_details(token, vehicle)
+        except APIError:
+            _LOGGER.debug(f"{DOMAIN} - No baseline SVM capture available")
+        else:
+            baseline_time = baseline.captured_at
+            baseline_raw = baseline.captured_at_raw
+
+        # The app verifies the PIN before asking for a capture; the request
+        # itself carries only the access token and the vehicle id.
+        self._get_pin_token(token, vehicle)
+        url = self.API_URL + "rfc/fndmcrsvm"
+        response = self.sessions.post(url, headers=self._svm_headers(token, vehicle))
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        _LOGGER.debug(
+            f"{DOMAIN} - request_svm_capture transaction: "
+            f"{response.headers.get('transactionId')}"
+        )
+
+        time.sleep(self._SVM_INITIAL_WAIT_SECONDS)
+        elapsed = self._SVM_INITIAL_WAIT_SECONDS
+        while elapsed < self._SVM_POLL_TIMEOUT_SECONDS:
+            try:
+                details = self.get_svm_details(token, vehicle)
+            except APIError:
+                details = None
+            if details is not None and (
+                (baseline_time is None and baseline_raw is None)
+                or svm_is_fresh(details, baseline_time, baseline_raw)
+            ):
+                return details
+            time.sleep(self._SVM_POLL_INTERVAL_SECONDS)
+            elapsed += self._SVM_POLL_INTERVAL_SECONDS
+
+        raise RequestTimeoutError(
+            "SVM capture did not produce a new image within "
+            f"{self._SVM_POLL_TIMEOUT_SECONDS} seconds"
+        )
 
     def _mask_sensitive_data(self, data: dict[str, Any]) -> dict[str, Any]:
         """Create a copy of data with sensitive fields masked for logging."""

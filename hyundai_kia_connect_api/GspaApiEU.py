@@ -87,6 +87,7 @@ from .svm import (
     _parse_image_sizes,
     redact_svm_metadata,
 )
+from .svm import parse_svm_timestamp as _parse_gspa_svm_timestamp
 from .Token import Token
 from .utils import (
     bool_or_none,
@@ -129,54 +130,6 @@ SUPPORTED_LANGUAGES_LIST = [
     "fi",
     "pt",
 ]
-
-
-def _parse_gspa_svm_timestamp(value: Any) -> dt.datetime | None:
-    """Parse a GSPA SVM timestamp (media-set ``date`` or ``gpsDetail.time``).
-
-    Shapes seen in the EU response: 14-digit ``yyyyMMddHHmmss`` strings
-    (assumed UTC) and epoch-millisecond numbers. The location endpoints
-    append ``.mmm`` milliseconds — ``yyyyMMddHHmmss.mmm``. ISO 8601 strings
-    are accepted as a fallback. Returns None for anything unparsable.
-    """
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            seconds = int(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if seconds > 1e12:  # epoch ms — checked by magnitude, not by field name
-            seconds //= 1000
-        try:
-            return dt.datetime.fromtimestamp(seconds, tz=dt.UTC)
-        except (OverflowError, OSError, ValueError):
-            return None
-    if isinstance(value, str):
-        if len(value) == 14 and value.isdigit():
-            try:
-                return dt.datetime.strptime(value, "%Y%m%d%H%M%S").replace(
-                    tzinfo=dt.UTC
-                )
-            except ValueError:
-                return None
-        if (
-            len(value) == 18
-            and value[:14].isdigit()
-            and value[14] == "."
-            and value[15:].isdigit()
-        ):
-            try:
-                return dt.datetime.strptime(value, "%Y%m%d%H%M%S.%f").replace(
-                    tzinfo=dt.UTC
-                )
-            except ValueError:
-                return None
-        try:
-            return dt.datetime.fromisoformat(value)
-        except ValueError:
-            return None
-    return None
 
 
 def _parse_valet_mode(value: Any) -> bool | None:
