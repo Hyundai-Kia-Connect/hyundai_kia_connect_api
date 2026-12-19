@@ -54,7 +54,7 @@ def test_stop_climate_does_not_log_control_token(
         pin="1234",
         access_token="Bearer access",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(id="VEHICLE-ID", VIN="VIN0000000000000", year=2024)
 

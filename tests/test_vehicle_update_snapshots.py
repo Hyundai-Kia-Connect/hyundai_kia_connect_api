@@ -45,7 +45,7 @@ def _key(mapping: dict[int, str], value: str) -> int:
 def _load(ref: str) -> Any:
     """Load ``<path under tests/fixtures>[#key]`` without its _fixture_meta."""
     path, _, key = ref.partition("#")
-    data = json.loads((FIXTURES_DIR / path).read_text())
+    data = json.loads((FIXTURES_DIR / path).read_text(encoding="utf-8"))
     data.pop("_fixture_meta", None)
     return data[key] if key else data
 
@@ -88,14 +88,16 @@ def test_every_status_fixture_has_a_scenario() -> None:
     referenced = {
         ref
         for scenario in SCENARIOS
-        for ref in _refs(json.loads((UPDATES_DIR / f"{scenario}.json").read_text()))
+        for ref in _refs(
+            json.loads((UPDATES_DIR / f"{scenario}.json").read_text(encoding="utf-8"))
+        )
     }
     assert set(discover_fixtures("")) <= referenced
 
 
 @pytest.mark.parametrize("scenario", SCENARIOS)
 def test_vehicle_update(scenario: str, snapshot: SnapshotAssertion) -> None:
-    spec = json.loads((UPDATES_DIR / f"{scenario}.json").read_text())
+    spec = json.loads((UPDATES_DIR / f"{scenario}.json").read_text(encoding="utf-8"))
     # Each entry is "<METHOD> <path suffix>" -> one response, or a list
     # answered in order. A response is {"status": int, "body": ...}.
     pending = {

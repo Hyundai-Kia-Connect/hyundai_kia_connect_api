@@ -78,7 +78,7 @@ def test_command_does_not_log_credentials(
         password="password",
         pin="PIN-SECRET",
         access_token="ACCESS-SECRET",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
     vehicle = Vehicle(
         id="VEHICLE-ID",

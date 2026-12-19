@@ -30,6 +30,7 @@ from .const import (
 from .exceptions import (
     AuthenticationCciTokenExchangeError,
     AuthenticationCcsTokenExchangeError,
+    ServiceTemporaryUnavailable,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,14 @@ class CciAuthMixin:
     @property
     def CCI_DOMAIN_API_URL(self) -> str:
         return self.CCI_API_URL + "/domain/api/"
+
+    @staticmethod
+    def _raise_for_server_error(resp: requests.Response, step: str) -> None:
+        """An HTTP 5xx is a server-side error, not a credentials problem."""
+        if resp.status_code >= 500:
+            raise ServiceTemporaryUnavailable(
+                f"{step} failed: HTTP {resp.status_code} — {resp.text[:200]}"
+            )
 
     def _cci_timezone_offset(self) -> str:
         """Current UTC offset of the data timezone as '+HH:MM'."""
@@ -143,6 +152,7 @@ class CciAuthMixin:
                 "the fallback can be removed"
             )
             resp = self._legacy_exchange_auth_code(device_id, auth_code)
+        self._raise_for_server_error(resp, "CCI token exchange")
         if resp.status_code != 200:
             raise AuthenticationCciTokenExchangeError(
                 f"CCI token exchange failed: HTTP {resp.status_code} — "
@@ -226,6 +236,7 @@ class CciAuthMixin:
                 headers=headers,
                 timeout=(5, 30),
             )
+        self._raise_for_server_error(resp, "CCS token exchange")
         if resp.status_code != 200:
             raise AuthenticationCcsTokenExchangeError(
                 f"CCS token exchange failed: HTTP {resp.status_code} — "

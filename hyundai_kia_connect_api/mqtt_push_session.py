@@ -50,6 +50,8 @@ class MqttPushSession:
         self._connection_change_callback: Callable[[bool], None] | None = None
         self._reconnect_cancel: threading.Event | None = None
         self._reconnect_lock = threading.Lock()
+        # Set by the transport's connect and disconnect callbacks.
+        self._connect_settled = threading.Event()
 
     @property
     def is_connected(self) -> bool:
@@ -160,6 +162,7 @@ class MqttPushSession:
 
     def _on_push_connect(self) -> None:
         """Subscribe topics for each started push vehicle on (re)connect."""
+        self._connect_settled.set()
         for vehicle_id in list(self._vehicle_ids):
             if vehicle_id in self._vehicles():
                 try:
@@ -232,6 +235,7 @@ class MqttPushSession:
         Clean disconnects are not retried (that is stop()).
         """
         _LOGGER.debug(f"{DOMAIN} - Push disconnected: {reason}")
+        self._connect_settled.set()
         if reason == "clean disconnect":
             return
         if not self._vehicle_ids:
@@ -266,7 +270,11 @@ class MqttPushSession:
                                 f"{token_ex}"
                             )
                         self._cleanup_client()
+                        self._connect_settled.clear()
                         ok = all(self.ensure_started(vid) for vid in vehicle_ids)
+                        # connect() is async: is_connected turns True on CONNACK.
+                        if ok and not self.is_connected:
+                            self._connect_settled.wait(const.MQTT_PUSH_CONNECT_TIMEOUT)
                         if ok and self.is_connected:
                             _LOGGER.debug(f"{DOMAIN} - Push reconnected")
                             return

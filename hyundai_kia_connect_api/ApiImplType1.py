@@ -329,12 +329,12 @@ class ApiImplType1(ApiImpl):
         if get_child_value(state, "status.odometer.value"):
             vehicle.odometer = (
                 get_child_value(state, "status.odometer.value"),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.odometer.unit",
                     )
-                ],
+                ),
             )
         vehicle.car_battery_percentage = normalize_battery_soc(
             get_child_value(state, "status.battery.batSoc")
@@ -359,7 +359,7 @@ class ApiImplType1(ApiImpl):
                         )
                     ],
                 )
-            except (ValueError, IndexError):
+            except (ValueError, IndexError, KeyError):
                 _LOGGER.debug(f"{DOMAIN} - Unparsable airTemp value: {air_temp_value}")
         vehicle.defrost_is_on = get_child_value(state, "status.defrost")
         steer_wheel_heat = get_child_value(state, "status.steerWheelHeat")
@@ -464,12 +464,12 @@ class ApiImplType1(ApiImpl):
                     ),
                     1,
                 ),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
                     )
-                ],
+                ),
             )
         if (
             get_child_value(
@@ -488,12 +488,12 @@ class ApiImplType1(ApiImpl):
                     ),
                     1,
                 ),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
                     )
-                ],
+                ),
             )
         vehicle.ev_estimated_current_charge_duration = (
             get_child_value(state, "status.evStatus.remainTime2.atc.value"),
@@ -536,12 +536,12 @@ class ApiImplType1(ApiImpl):
                     state,
                     "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
                 ),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit",
                     )
-                ],
+                ),
             )
         elif get_child_value(
             state,
@@ -552,7 +552,7 @@ class ApiImplType1(ApiImpl):
                     state,
                     "status.dte.value",
                 ),
-                DISTANCE_UNITS[get_child_value(state, "status.dte.unit")],
+                DISTANCE_UNITS.get(get_child_value(state, "status.dte.unit")),
             )
 
         vehicle.ev_target_range_charge_AC = (
@@ -560,24 +560,24 @@ class ApiImplType1(ApiImpl):
                 state,
                 "status.evStatus.reservChargeInfos.targetSOClist.1.dte.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
+            DISTANCE_UNITS.get(
                 get_child_value(
                     state,
                     "status.evStatus.reservChargeInfos.targetSOClist.1.dte.rangeByFuel.totalAvailableRange.unit",
                 )
-            ],
+            ),
         )
         vehicle.ev_target_range_charge_DC = (
             get_child_value(
                 state,
                 "status.evStatus.reservChargeInfos.targetSOClist.0.dte.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
+            DISTANCE_UNITS.get(
                 get_child_value(
                     state,
                     "status.evStatus.reservChargeInfos.targetSOClist.0.dte.rangeByFuel.totalAvailableRange.unit",
                 )
-            ],
+            ),
         )
         vehicle.ev_first_departure_enabled = get_child_value(
             state,
@@ -744,7 +744,7 @@ class ApiImplType1(ApiImpl):
         if outside_temp is not None and outside_temp_unit is not None:
             vehicle.outside_temperature = (
                 outside_temp,
-                TEMPERATURE_UNITS[outside_temp_unit],
+                TEMPERATURE_UNITS.get(outside_temp_unit),
             )
 
         defrost_is_on = get_child_value(state, "Body.Windshield.Front.Defog.State")
