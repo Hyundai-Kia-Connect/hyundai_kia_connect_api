@@ -73,6 +73,7 @@ from .utils import (
     parse_datetime,
     parse_distance_unit,
     pressure_or_none,
+    raise_for_http_status,
     refine_dte_distance,
     window_is_open,
 )
@@ -243,10 +244,12 @@ class ApiImplType1(ApiImpl):
             headers=self._get_authenticated_headers(
                 token, vehicle.ccu_ccs2_protocol_support
             ),
-        ).json()
-        _LOGGER.debug(f"{DOMAIN} - get_vehicle_profile response: {response}")
-        _check_response_for_errors(response)
-        self._update_vehicle_profile_properties(vehicle, response.get("resMsg"))
+        )
+        raise_for_http_status(response, "vehicle profile")
+        data = response.json()
+        _LOGGER.debug(f"{DOMAIN} - get_vehicle_profile response: {data}")
+        _check_response_for_errors(data)
+        self._update_vehicle_profile_properties(vehicle, data.get("resMsg"))
 
     def _update_vehicle_profile_properties(
         self, vehicle: Vehicle, profile: dict[str, Any]

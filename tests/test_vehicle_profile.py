@@ -1,7 +1,10 @@
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from hyundai_kia_connect_api.const import SEAT_LOCATION
+from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
 from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
@@ -54,7 +57,7 @@ def _eu_read(body: dict[str, Any]) -> tuple[Vehicle, MagicMock]:
     impl = KiaUvoApiEU(1, 1, "en")
     vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=0)
     with patch.object(impl, "session") as session:
-        session.get.return_value = MagicMock(json=lambda: body)
+        session.get.return_value = MagicMock(status_code=200, json=lambda: body)
         impl.update_vehicle_profile(_token(), vehicle)
     return vehicle, session
 
@@ -76,4 +79,18 @@ def test_eu_profile_unknown_driver_seat_location() -> None:
         "resMsg": {"vinInfo": [{"option": {"drvSeatLoc": "X"}}]},
     }
     vehicle, _ = _eu_read(body)
+    assert vehicle.driver_seat_location is None
+
+
+def test_eu_profile_http_error_raises_typed_exception() -> None:
+    impl = KiaUvoApiEU(1, 1, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=0)
+    response = MagicMock(status_code=502, text="<html>Bad Gateway</html>")
+    with (
+        patch.object(impl, "session") as session,
+        pytest.raises(ServiceTemporaryUnavailable),
+    ):
+        session.get.return_value = response
+        impl.update_vehicle_profile(_token(), vehicle)
+    response.json.assert_not_called()
     assert vehicle.driver_seat_location is None
