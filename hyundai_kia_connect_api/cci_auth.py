@@ -9,7 +9,9 @@ The host class provides CCI_API_URL, CCI_DOMAIN_API_URL, CCI_PACKAGE_ID,
 the _cci_client_* identity attributes, LANGUAGE, brand and data_timezone.
 """
 
+import base64
 import datetime as dt
+import json
 import logging
 from typing import Any
 
@@ -61,6 +63,35 @@ class CciAuthMixin:
             raise ServiceTemporaryUnavailable(
                 f"{step} failed: HTTP {resp.status_code} — {resp.text[:200]}"
             )
+
+    @staticmethod
+    def _cci_session_end(non_ccs_refresh_token: str | None) -> dt.datetime | None:
+        """exp of the nonCcsRefreshToken, or None if it carries none.
+
+        The server ends a password-created CCI session there: refreshes never
+        extend it past login + 4 h, and the next refresh answers 9034 (#1338).
+        Read without signature check; it only schedules the next login.
+        """
+        try:
+            part = (non_ccs_refresh_token or "").split(".")[1]
+            claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+            return dt.datetime.fromtimestamp(int(claims["exp"]), dt.UTC)
+        except (IndexError, KeyError, TypeError, ValueError, OverflowError, OSError):
+            return None
+
+    def _cci_cap_valid_until(
+        self, ccs_valid_until: dt.datetime, non_ccs_refresh_token: str | None
+    ) -> dt.datetime:
+        """Pull valid_until in so the token is re-checked before the session ends."""
+        session_end = self._cci_session_end(non_ccs_refresh_token)
+        if session_end is None:
+            return ccs_valid_until
+        now = dt.datetime.now(dt.UTC)
+        capped = min(
+            ccs_valid_until,
+            session_end - dt.timedelta(seconds=CCI_TOKEN_REFRESH_MARGIN_SECONDS),
+        )
+        return max(capped, now + dt.timedelta(seconds=CCI_TOKEN_ROTATION_FLOOR_SECONDS))
 
     def _cci_timezone_offset(self) -> str:
         """Current UTC offset of the data timezone as '+HH:MM'."""
