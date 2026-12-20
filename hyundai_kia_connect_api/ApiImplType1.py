@@ -240,10 +240,7 @@ class ApiImplType1(ApiImpl):
     def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
         url = self.SPA_API_URL + "vehicles/" + vehicle.id + "/profile"
         response = self.session.get(
-            url,
-            headers=self._get_authenticated_headers(
-                token, vehicle.ccu_ccs2_protocol_support
-            ),
+            url, headers=self._get_vehicle_headers(token, vehicle)
         )
         raise_for_http_status(response, "vehicle profile")
         data = response.json()

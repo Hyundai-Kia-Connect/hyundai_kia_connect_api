@@ -5,6 +5,7 @@ import pytest
 
 from hyundai_kia_connect_api.const import SEAT_LOCATION
 from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
+from hyundai_kia_connect_api.KiaUvoApiAU import KiaUvoApiAU
 from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
@@ -94,3 +95,13 @@ def test_eu_profile_http_error_raises_typed_exception() -> None:
         impl.update_vehicle_profile(_token(), vehicle)
     response.json.assert_not_called()
     assert vehicle.driver_seat_location is None
+
+
+def test_au_profile_uses_vehicle_headers_without_ccs2_support() -> None:
+    impl = KiaUvoApiAU(5, 2, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=1)
+    body = load_fixture("updates/responses/eu_kia_eniro_2021_profile.json")
+    with patch.object(impl, "session") as session:
+        session.get.return_value = MagicMock(status_code=200, json=lambda: body)
+        impl.update_vehicle_profile(_token(), vehicle)
+    assert session.get.call_args.kwargs["headers"]["Ccuccs2protocolsupport"] == "0"
