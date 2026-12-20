@@ -736,21 +736,37 @@ class ApiImpl:
         """Return the driver seat location for drvSeatLoc payloads.
 
         "L" for LHD (left-hand drive), "R" for RHD (right-hand drive).
-        Derived from the vehicle's reported odometer unit: mile-based markets
-        (UK, Ireland) are RHD, kilometre-based markets are LHD.
+        ``vehicle.driver_seat_location`` from the Type1 profile wins when
+        it is set. Otherwise the value comes from the odometer unit:
+        mile-based markets (UK, Ireland) are RHD, kilometre-based markets
+        are LHD.
 
         This base implementation covers EU and CN. RHD regions that use
         kilometres (AU, IN) override this method to return SEAT_LOCATION.RIGHT
-        directly, because the km/miles signal would incorrectly resolve to
-        LEFT.
+        when the profile did not set a side, because the km/miles signal
+        would incorrectly resolve to LEFT.
 
         Falls back to LEFT when the odometer unit is unavailable (e.g. the
         cached state response did not include it), which is correct for the
         LHD majority of EU/CN markets.
         """
+        if vehicle.driver_seat_location is not None:
+            return vehicle.driver_seat_location
         if vehicle.odometer_unit in (DISTANCE_UNITS[2], DISTANCE_UNITS[3]):
             return SEAT_LOCATION.RIGHT
         return SEAT_LOCATION.LEFT
+
+    def _row1_physical_seat_names(self, vehicle: Vehicle) -> tuple[str, str]:
+        """CCS2 Row1 names for the physical (left, right) sides.
+
+        Window, door and seat Row1 blocks are keyed Driver/Passenger.
+        ``front_left_*`` / ``front_right_*`` are physical sides.
+        The side comes from ``_get_drv_seat_loc``, which prefers the
+        profile field ``vehicle.driver_seat_location`` when it is set.
+        """
+        if self._get_drv_seat_loc(vehicle) == SEAT_LOCATION.RIGHT:
+            return "Passenger", "Driver"
+        return "Driver", "Passenger"
 
     def set_windows_state(
         self, token: Token, vehicle: Vehicle, options: WindowRequestOptions
