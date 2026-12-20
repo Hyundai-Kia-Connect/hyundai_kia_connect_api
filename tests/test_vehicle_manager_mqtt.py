@@ -3,6 +3,7 @@
 import sys
 import threading
 import time
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import pytest
@@ -737,6 +738,161 @@ def _new_reconnect_thread(before: set):
             return candidates[0]
         time.sleep(0.01)
     raise AssertionError("push-reconnect thread not started")
+
+
+class _QueuedThread:
+    """Queues reconnect loops so the test runs them inline."""
+
+    queued: ClassVar[list] = []
+
+    def __init__(self, target, name=None, daemon=None):
+        self._target = target
+
+    def start(self):
+        _QueuedThread.queued.append(self._target)
+
+
+class _InstantEvent(threading.Event):
+    """Backoff wait that returns at once, records its delay and cancels
+    the loop after eight waits."""
+
+    delays: ClassVar[list] = []
+
+    def wait(self, timeout=None):
+        _InstantEvent.delays.append(timeout)
+        if len(_InstantEvent.delays) >= 8:
+            self.set()
+        return self.is_set()
+
+
+def _reconnect_session(monkeypatch, transport_cls, vehicle_ids=("careu1",)):
+    """Session whose reconnect loops run inline with no real backoff sleeps."""
+    vm = _make_vm()
+    for vid in vehicle_ids:
+        vm.vehicles.setdefault(vid, Vehicle(id=vid))
+    vm._ensure_push_session()
+    session = vm._push_session
+    assert session is not None
+    session._vehicle_ids = set(vehicle_ids)
+    session._refresh_fn = lambda: None
+    FakeTransport.instances = []
+    _QueuedThread.queued = []
+    _InstantEvent.delays = []
+    monkeypatch.setattr(session_module, "MqttTransport", transport_cls)
+    monkeypatch.setattr(
+        session_module,
+        "threading",
+        SimpleNamespace(Event=_InstantEvent, Thread=_QueuedThread, Lock=threading.Lock),
+    )
+    return vm, session
+
+
+def _run_reconnect_loops():
+    while _QueuedThread.queued and len(_InstantEvent.delays) < 8:
+        _QueuedThread.queued.pop(0)()
+
+
+def _refused(transport):
+    transport.on_disconnect("broker refused (rc=5)")
+
+
+def _unreachable(transport):
+    transport.on_disconnect("connect failed (unreachable)")
+
+
+def _dropped_after_connack(transport):
+    transport.connected = True
+    transport.on_connect()
+    transport.connected = False
+    transport.on_disconnect("unexpected (rc=7)")
+
+
+@pytest.mark.parametrize("fail", [_refused, _unreachable, _dropped_after_connack])
+def test_reconnect_backoff_grows_across_failed_attempts(monkeypatch, fail):
+    """A failed attempt's own disconnect must not restart the loop at the
+    initial delay."""
+
+    class _FailingTransport(FakeTransport):
+        def connect(self):
+            fail(self)
+
+    _vm, session = _reconnect_session(monkeypatch, _FailingTransport)
+    session._on_push_disconnect("unexpected (rc=7)")
+    _run_reconnect_loops()
+    assert _InstantEvent.delays == [5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 300.0, 300.0]
+    assert _QueuedThread.queued == []
+
+
+class _ConnackTransport(FakeTransport):
+    def connect(self):
+        self.connected = True
+        self.on_connect()
+
+
+@pytest.mark.parametrize("stop_in", ["token_refresh", "registration", "second_vehicle"])
+def test_stop_during_reconnect_attempt_keeps_push_stopped(monkeypatch, stop_in):
+    """stop() landing mid-attempt must not leave a rebuilt transport or
+    re-added vehicle ids behind."""
+    vm, session = _reconnect_session(
+        monkeypatch, _ConnackTransport, vehicle_ids=("careu1", "careu2")
+    )
+    api = vm.api
+    register_client = api.register_push_client
+    register_vehicle = api.register_push_vehicle
+
+    def register_client_then_stop(token):
+        vm.stop_push()
+        return register_client(token)
+
+    def register_vehicle_then_stop(token, vehicle):
+        if vehicle.id == "careu2":
+            vm.stop_push()
+        return register_vehicle(token, vehicle)
+
+    if stop_in == "token_refresh":
+        session._refresh_fn = vm.stop_push
+    elif stop_in == "registration":
+        api.register_push_client = register_client_then_stop
+    else:
+        api.register_push_vehicle = register_vehicle_then_stop
+    session._on_push_disconnect("unexpected (rc=7)")
+    _run_reconnect_loops()
+    assert vm.is_push_connected is False
+    assert session._client is None
+    assert session._vehicle_ids == set()
+    built = [
+        t
+        for t in FakeTransport.instances
+        if t.on_disconnect == session._on_push_disconnect
+    ]
+    assert built and not any(t.connected for t in built)
+    assert _QueuedThread.queued == []
+    assert _InstantEvent.delays == [5.0]  # the loop ended after the attempt
+
+
+def test_stop_wakes_the_reconnect_connack_wait(monkeypatch):
+    """stop() must end the CONNACK wait instead of leaving the attempt
+    to sit out MQTT_PUSH_CONNECT_TIMEOUT."""
+
+    class _NoConnackTransport(FakeTransport):
+        def connect(self):
+            pass
+
+    vm, session = _reconnect_session(monkeypatch, _NoConnackTransport)
+    woken: list[bool] = []
+
+    class _StopDuringWait(threading.Event):
+        def wait(self, timeout=None):
+            vm.stop_push()
+            woken.append(super().wait(0))
+            return woken[-1]
+
+    session._connect_settled = _StopDuringWait()
+    session._on_push_disconnect("unexpected (rc=7)")
+    _run_reconnect_loops()
+    assert woken == [True]
+    assert session._client is None
+    assert session._vehicle_ids == set()
 
 
 def test_set_push_callbacks_forward_to_running_session(monkeypatch):
