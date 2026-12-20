@@ -144,6 +144,10 @@ class VehicleManager:
         vehicles = self.api.get_vehicles(self._require_token())
         for vehicle in vehicles:
             self.vehicles[vehicle.id] = vehicle
+            try:
+                self.api.update_vehicle_profile(self._require_token(), vehicle)
+            except Exception:
+                _LOGGER.debug("Vehicle profile read failed", exc_info=True)
 
     def get_vehicle(self, vehicle_id: str) -> Vehicle:
         return self.vehicles[vehicle_id]
