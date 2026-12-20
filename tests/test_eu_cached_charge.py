@@ -4,20 +4,20 @@ from unittest.mock import patch
 
 import pytest
 
-from hyundai_kia_connect_api.const import ENGINE_TYPES
+from hyundai_kia_connect_api.const import BRANDS, ENGINE_TYPES
 from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
 from tests.fixture_helpers import load_fixture
 
 
-@pytest.fixture
-def cached_charge():
+@pytest.fixture(params=BRANDS, ids=BRANDS.values())
+def cached_charge(request):
     scenario = load_fixture("updates/eu_hyundai_ioniq5_1681.json")
     key = "GET /vehicles/VEHICLE-1/ccs2/carstatus/latest"
     body = scenario["responses"][key]["body"]
     state = body["resMsg"]["state"]["Vehicle"]
-    api = KiaUvoApiEU(region=1, brand=2, language="en")
+    api = KiaUvoApiEU(region=1, brand=request.param, language="en")
     vehicle = Vehicle(
         id="VEHICLE-1", engine_type=ENGINE_TYPES.EV, ccu_ccs2_protocol_support=0
     )
@@ -70,3 +70,11 @@ def test_conflict_clears_previous_charge_and_recovers(cached_charge):
     assert poll(80, 318, 0) == 80
     assert poll(0, 318, 1) is None
     assert poll(80, 317, 0) == 80
+
+
+def test_conflict_without_operating_flags(cached_charge):
+    state, read = cached_charge
+    del state["DrivingReady"]
+    del state["Electronics"]["PowerSupply"]["Ignition3"]
+    del state["Green"]["ChargingInformation"]["Charging"]["State"]
+    assert read() is None

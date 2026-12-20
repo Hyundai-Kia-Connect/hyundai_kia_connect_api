@@ -509,16 +509,11 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         state = response["resMsg"]["state"]["Vehicle"]
         self._update_vehicle_properties_ccs2(vehicle, state)
 
-        # Keep 0% near empty. The conflicting reports had hundreds of
-        # kilometres remaining (318 km in the capture).
+        # A reported zero can conflict with a long remaining range.
         if (
-            BRANDS[self.brand] == BRAND_HYUNDAI
-            and vehicle.ccu_ccs2_protocol_support == 0
+            vehicle.ccu_ccs2_protocol_support == 0
             and vehicle.engine_type == ENGINE_TYPES.EV
             and vehicle.ev_battery_percentage == 0
-            and vehicle.engine_is_running == 0
-            and get_child_value(state, "Electronics.PowerSupply.Ignition3") == 1
-            and get_child_value(state, "Green.ChargingInformation.Charging.State") == 0
             and vehicle.ev_driving_range_unit == LENGTH_KILOMETERS
             and vehicle.ev_driving_range is not None
             and vehicle.ev_driving_range >= 100
