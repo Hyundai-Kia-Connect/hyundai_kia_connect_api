@@ -630,6 +630,8 @@ class KiaUvoApiIN(ApiImplType1):
 
     def _get_drv_seat_loc(self, vehicle: Vehicle) -> SEAT_LOCATION:
         """India uses RHD vehicles regardless of the odometer unit."""
+        if vehicle.driver_seat_location is not None:
+            return vehicle.driver_seat_location
         return SEAT_LOCATION.RIGHT
 
     def _parse_day_trip(

@@ -7,8 +7,11 @@ left, so a passenger-window vent must show as front_left (issue #1655,
 confirmed on an AU EV9 on 7 Dec 2026). The same mapping applies to front
 doors and front seat climate. Rear Row2 is already Left/Right.
 
-The side comes from ``_get_drv_seat_loc``. Captured CCS2 status payloads
-do not include ``drvSeatLoc``; that key is only sent on control requests.
+The side comes from ``_get_drv_seat_loc``, which uses
+``vehicle.driver_seat_location`` from the Type1 profile when that field
+is set and otherwise the region/odometer fallback. Captured CCS2 status
+payloads do not include ``drvSeatLoc``; that key is only sent on control
+requests.
 Command payloads keep physical-side semantics: front_left is still the
 physical front-left window (psgSeatWindow on RHD).
 """
@@ -18,7 +21,7 @@ from __future__ import annotations
 import copy
 
 from hyundai_kia_connect_api.ApiImplType1 import ApiImplType1
-from hyundai_kia_connect_api.const import SEAT_STATUS
+from hyundai_kia_connect_api.const import SEAT_LOCATION, SEAT_STATUS
 from hyundai_kia_connect_api.KiaUvoApiAU import KiaUvoApiAU
 from hyundai_kia_connect_api.Vehicle import Vehicle
 from tests.fixture_helpers import load_fixture
@@ -131,4 +134,35 @@ def test_row1_physical_seat_names_au() -> None:
 def test_row1_physical_seat_names_type1_lhd() -> None:
     api = _api_type1()
     vehicle = Vehicle(id="test-id")
+    assert vehicle.driver_seat_location is None
     assert api._row1_physical_seat_names(vehicle) == ("Driver", "Passenger")
+
+
+def test_profile_right_swaps_type1_status_sides() -> None:
+    """A profile RIGHT overrides the Type1 kilometre fallback."""
+    vehicle = Vehicle(id="test-id")
+    vehicle.driver_seat_location = SEAT_LOCATION.RIGHT
+    _api_type1()._update_vehicle_properties_ccs2(
+        vehicle, _state(passenger_window=(0, 1))
+    )
+    assert vehicle.front_left_window_is_open is True
+    assert vehicle.front_right_window_is_open is False
+
+
+def test_profile_left_keeps_type1_driver_on_the_left() -> None:
+    vehicle = Vehicle(id="test-id")
+    vehicle.driver_seat_location = SEAT_LOCATION.LEFT
+    _api_type1()._update_vehicle_properties_ccs2(
+        vehicle, _state(passenger_window=(0, 1))
+    )
+    assert vehicle.front_left_window_is_open is False
+    assert vehicle.front_right_window_is_open is True
+
+
+def test_profile_left_overrides_au_region_default() -> None:
+    """A profile LEFT overrides the AU right-hand-drive fallback."""
+    vehicle = Vehicle(id="test-id")
+    vehicle.driver_seat_location = SEAT_LOCATION.LEFT
+    _api_au()._update_vehicle_properties_ccs2(vehicle, _state(passenger_window=(0, 1)))
+    assert vehicle.front_left_window_is_open is False
+    assert vehicle.front_right_window_is_open is True

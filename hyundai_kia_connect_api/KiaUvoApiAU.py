@@ -368,6 +368,8 @@ class KiaUvoApiAU(ApiImplType1):
 
     def _get_drv_seat_loc(self, vehicle: Vehicle) -> SEAT_LOCATION:
         """Australia uses RHD vehicles regardless of the odometer unit."""
+        if vehicle.driver_seat_location is not None:
+            return vehicle.driver_seat_location
         return SEAT_LOCATION.RIGHT
 
     def _get_cookies(self) -> dict[str, Any]:
