@@ -39,6 +39,7 @@ from .const import (
     ORDER_STATUS,
     PRESSURE_SCALES,
     SEAT_LOCATION,
+    SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
     VALET_MODE_ACTION,
@@ -72,6 +73,7 @@ from .utils import (
     parse_datetime,
     parse_distance_unit,
     pressure_or_none,
+    raise_for_http_status,
     refine_dte_distance,
     window_is_open,
 )
@@ -234,6 +236,24 @@ class ApiImplType1(ApiImpl):
         vehicle.supports.valet_mode = True
         vehicle.supports.svm = False
         return vehicle
+
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        url = self.SPA_API_URL + "vehicles/" + vehicle.id + "/profile"
+        response = self.session.get(
+            url, headers=self._get_vehicle_headers(token, vehicle)
+        )
+        raise_for_http_status(response, "vehicle profile")
+        data = response.json()
+        _LOGGER.debug(f"{DOMAIN} - get_vehicle_profile response: {data}")
+        _check_response_for_errors(data)
+        self._update_vehicle_profile_properties(vehicle, data.get("resMsg"))
+
+    def _update_vehicle_profile_properties(
+        self, vehicle: Vehicle, profile: dict[str, Any]
+    ) -> None:
+        vehicle.driver_seat_location = SEAT_LOCATIONS.get(
+            get_child_value(profile, "vinInfo.0.option.drvSeatLoc")
+        )
 
     def _get_time_from_string(self, value: Any, timesection: Any) -> dt.time | None:
         if value is None:
@@ -753,12 +773,13 @@ class ApiImplType1(ApiImpl):
 
         # TODO: status.sideMirrorHeat
 
+        row1_left, row1_right = self._row1_physical_seat_names(vehicle)
         vehicle.front_left_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Driver.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_left}.Climate.State")
         )
 
         vehicle.front_right_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Passenger.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_right}.Climate.State")
         )
 
         vehicle.rear_left_seat_status = SEAT_STATUS.get(
@@ -806,11 +827,14 @@ class ApiImplType1(ApiImpl):
             get_child_value(state, "Body.Lights.Hazard.Alert")
         )
 
+        # Row1 Driver/Passenger is seat-based; front_left/right are physical
+        # sides (hyundai_kia_connect_api#1655). Reuse the names already
+        # resolved for the front seats.
         vehicle.front_left_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Driver.Open"
+            state, f"Cabin.Door.Row1.{row1_left}.Open"
         )
         vehicle.front_right_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Passenger.Open"
+            state, f"Cabin.Door.Row1.{row1_right}.Open"
         )
         vehicle.back_left_door_is_open = get_child_value(
             state, "Cabin.Door.Row2.Left.Open"
@@ -820,13 +844,13 @@ class ApiImplType1(ApiImpl):
         )
 
         vehicle.front_left_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Driver.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Driver.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock") is not None
             else None
         )
         vehicle.front_right_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Passenger.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Passenger.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock") is not None
             else None
         )
         vehicle.back_left_door_is_locked = (
@@ -850,13 +874,13 @@ class ApiImplType1(ApiImpl):
         vehicle.hood_is_open = get_child_value(state, "Body.Hood.Open")
         vehicle.front_left_window_is_open = window_is_open(
             state,
-            "Cabin.Window.Row1.Driver.Open",
-            "Cabin.Window.Row1.Driver.OpenLevel",
+            f"Cabin.Window.Row1.{row1_left}.Open",
+            f"Cabin.Window.Row1.{row1_left}.OpenLevel",
         )
         vehicle.front_right_window_is_open = window_is_open(
             state,
-            "Cabin.Window.Row1.Passenger.Open",
-            "Cabin.Window.Row1.Passenger.OpenLevel",
+            f"Cabin.Window.Row1.{row1_right}.Open",
+            f"Cabin.Window.Row1.{row1_right}.OpenLevel",
         )
         vehicle.back_left_window_is_open = window_is_open(
             state,
