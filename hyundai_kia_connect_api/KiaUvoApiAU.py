@@ -287,10 +287,25 @@ class KiaUvoApiAU(ApiImplType1):
     def charge_port_action(
         self, token: Token, vehicle: Vehicle, action: CHARGE_PORT_ACTION
     ) -> str:
-        # TODO: needs verification
-        url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/portdoor"
-
-        payload = {"action": action.value, "deviceId": token.device_id}
+        payload: dict[str, Any]
+        if vehicle.ccu_ccs2_protocol_support:
+            # CCS2 vehicles (EV9, IONIQ 9, ...) ignore the legacy
+            # /control/portdoor call: the gateway answers resCode 0000 but the
+            # car never acts on it (hyundai_kia_connect_api#1684). The Kia
+            # Connect AU app (com.kia.kiaconnect.aus) sends the charge port
+            # door to /ccs2/control/portdoor with {"command": "open"|"close"}
+            # and no deviceId. Vehicles without CCS2 keep the legacy request.
+            url = (
+                self.SPA_API_URL_V2
+                + "vehicles/"
+                + vehicle.id
+                + "/ccs2/control/portdoor"
+            )
+            payload = {"command": action.value}
+        else:
+            # TODO: needs verification
+            url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/portdoor"
+            payload = {"action": action.value, "deviceId": token.device_id}
         _LOGGER.debug(f"{DOMAIN} - Charge Port Action Request: {payload}")
         response = self.session.post(
             url, json=payload, headers=self._get_control_headers(token, vehicle)
