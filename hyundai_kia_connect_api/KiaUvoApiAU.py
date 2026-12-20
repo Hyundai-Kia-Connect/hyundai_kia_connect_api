@@ -7,7 +7,7 @@ from time import sleep
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from .ApiImpl import ApiImplSession, ClimateRequestOptions
+from .ApiImpl import ApiImplSession, ClimateRequestOptions, WindowRequestOptions
 from .ApiImplType1 import (
     USER_AGENT_OK_HTTP,
     ApiImplType1,
@@ -287,10 +287,25 @@ class KiaUvoApiAU(ApiImplType1):
     def charge_port_action(
         self, token: Token, vehicle: Vehicle, action: CHARGE_PORT_ACTION
     ) -> str:
-        # TODO: needs verification
-        url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/portdoor"
-
-        payload = {"action": action.value, "deviceId": token.device_id}
+        payload: dict[str, Any]
+        if vehicle.ccu_ccs2_protocol_support:
+            # CCS2 vehicles (EV9, IONIQ 9, ...) ignore the legacy
+            # /control/portdoor call: the gateway answers resCode 0000 but the
+            # car never acts on it (hyundai_kia_connect_api#1684). The Kia
+            # Connect AU app (com.kia.kiaconnect.aus) sends the charge port
+            # door to /ccs2/control/portdoor with {"command": "open"|"close"}
+            # and no deviceId. Vehicles without CCS2 keep the legacy request.
+            url = (
+                self.SPA_API_URL_V2
+                + "vehicles/"
+                + vehicle.id
+                + "/ccs2/control/portdoor"
+            )
+            payload = {"command": action.value}
+        else:
+            # TODO: needs verification
+            url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/portdoor"
+            payload = {"action": action.value, "deviceId": token.device_id}
         _LOGGER.debug(f"{DOMAIN} - Charge Port Action Request: {payload}")
         response = self.session.post(
             url, json=payload, headers=self._get_control_headers(token, vehicle)
@@ -312,6 +327,41 @@ class KiaUvoApiAU(ApiImplType1):
         _check_response_for_errors(response)
         return cast(str, response["msgId"])
 
+    def _window_control_request(
+        self, vehicle: Vehicle, options: WindowRequestOptions
+    ) -> tuple[str, dict[str, Any]]:
+        # CCS2 vehicles (EV9, Carnival, ...) ignore the legacy
+        # /control/windowcurtain call: the gateway answers resCode 0000 but the
+        # car never acts on it (kia_uvo#1633, #2073). The Kia Connect AU app
+        # (com.kia.kiaconnect.aus) sends windows to
+        # /ccs2/control/windowcurtain with seat-based keys (drvSeatWindow,
+        # psgSeatWindow, rlSeatWindow, rrSeatWindow, rl/rrSeatWindowCurtain)
+        # and drvSeatLoc; keys it doesn't set are left out. Values are
+        # 0 = close, 1 = open, 2 = ventilate. Vehicles without CCS2 keep the
+        # legacy endpoint and body.
+        if not vehicle.ccu_ccs2_protocol_support:
+            return super()._window_control_request(vehicle, options)
+        drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
+        # front_left/front_right are physical sides; on RHD the driver's seat
+        # (drvSeatWindow) is the front-right window.
+        if drv_seat_loc == SEAT_LOCATION.RIGHT:
+            drv_state, psg_state = options.front_right, options.front_left
+        else:
+            drv_state, psg_state = options.front_left, options.front_right
+        seats = {
+            "drvSeatWindow": drv_state,
+            "psgSeatWindow": psg_state,
+            "rlSeatWindow": options.back_left,
+            "rrSeatWindow": options.back_right,
+            "rlSeatWindowCurtain": options.rear_left_curtain,
+            "rrSeatWindowCurtain": options.rear_right_curtain,
+        }
+        payload: dict[str, Any] = {
+            key: state.value for key, state in seats.items() if state is not None
+        }
+        payload["drvSeatLoc"] = drv_seat_loc
+        return "ccs2/control/windowcurtain", payload
+
     def start_climate(
         self, token: Token, vehicle: Vehicle, options: ClimateRequestOptions
     ) -> str:
@@ -331,7 +381,12 @@ class KiaUvoApiAU(ApiImplType1):
         }
         # The app sends the setpoint as a string, and only with HVAC on.
         if options.set_temp is not None and options.climate is not False:
-            payload["hvacTemp"] = str(float(options.set_temp))
+            # "LO" and "HI" (maximum cooling/heating) are setpoints, not numbers.
+            payload["hvacTemp"] = (
+                options.set_temp
+                if options.set_temp in ("LO", "HI")
+                else str(float(options.set_temp))
+            )
             payload["hvacTempType"] = (
                 1 if options.hvac_temp_type is None else options.hvac_temp_type
             )
