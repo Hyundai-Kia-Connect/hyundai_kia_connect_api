@@ -110,6 +110,7 @@ from .utils import (
     pressure_or_none,
     raise_for_http_status,
     refine_dte_distance,
+    rounded_climate_temperature,
 )
 from .Vehicle import Vehicle
 
@@ -3170,10 +3171,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         if options.temperature_unit is None:
             options.temperature_unit = 0
 
-        temperature: float = options.temperature
-        if options.temperature_unit == 0:
-            temperature = round(temperature * 2.0) / 2.0
-            temperature = max(17.0, min(27.0, temperature))
+        temperature = rounded_climate_temperature(
+            options.temperature, options.temperature_unit
+        )
 
         def _make_reserv_info(
             dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
@@ -3248,10 +3248,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         if options.defrost is None:
             options.defrost = False
 
-        temperature: float = options.temperature
-        if options.temperature_unit == 0:
-            temperature = round(temperature * 2.0) / 2.0
-            temperature = max(17.0, min(27.0, temperature))
+        temperature = rounded_climate_temperature(
+            options.temperature, options.temperature_unit
+        )
 
         def _make_engine_reserv_info(
             dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
@@ -3378,13 +3377,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         departures = [first_departure, second_departure]
         departure_times = [d.time or dt.time() for d in departures]
 
-        temperature: float = options.temperature
-        if options.temperature_unit == 0:
-            temperature = round(temperature * 2.0) / 2.0
-            if temperature > 27.0:
-                temperature = 27.0
-            elif temperature < 17.0:
-                temperature = 17.0
+        temperature = rounded_climate_temperature(
+            options.temperature, options.temperature_unit
+        )
 
         return {
             "reservChargeInfo": {

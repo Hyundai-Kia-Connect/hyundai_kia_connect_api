@@ -286,6 +286,21 @@ def normalize_battery_soh(value: Any) -> Any:
     return value
 
 
+def rounded_climate_temperature(temp: float, unit: int | None) -> float:
+    """Round a departure-climate temperature to the 0.5 °C step over the
+    17-27 °C range the FATC departure endpoints accept; Fahrenheit
+    passes through unchanged.
+    """
+    if unit != 0:
+        return temp
+    temp = round(temp * 2.0) / 2.0
+    if temp > 27.0:
+        temp = 27.0
+    elif temp < 17.0:
+        temp = 17.0
+    return temp
+
+
 def get_hex_temp_into_index(value: str | None) -> int | None:
     if value is not None:
         return int(value.replace("H", ""), 16)
