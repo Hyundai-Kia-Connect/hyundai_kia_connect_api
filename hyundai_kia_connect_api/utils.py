@@ -1,15 +1,17 @@
 """utils.py"""
 
+import base64
 import datetime
 import logging
 import re
+import uuid
 from collections.abc import Sequence
 from enum import IntEnum
 from typing import Any
 
 import requests
 
-from .const import DISTANCE_UNITS
+from .const import DISTANCE_UNITS, USER_AGENT_OK_HTTP
 from .exceptions import (
     APIError,
     AuthenticationError,
@@ -414,3 +416,37 @@ def parse_date_br(date_string: str, tz: datetime.timezone) -> datetime.datetime 
             )
 
     return None
+
+
+def legacy_spa_stamp(cfb: bytes, app_id: str) -> str:
+    """Stamp header value: base64(CFB XOR "app-id:epoch")."""
+    stamp_base = f"{app_id}:{int(datetime.datetime.now().timestamp())}".encode()
+    return base64.b64encode(bytes(a ^ b for a, b in zip(cfb, stamp_base))).decode()
+
+
+def legacy_spa_registration_request(
+    base_url: str,
+    app_id: str,
+    cfb: bytes,
+    service_id: str,
+    push_type: str,
+    push_reg_id: str,
+    stamp: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Headers and payload for a legacy-SPA device register POST."""
+    headers = {
+        "ccsp-service-id": service_id,
+        "ccsp-application-id": app_id,
+        "Stamp": stamp or legacy_spa_stamp(cfb, app_id),
+        "Content-Type": "application/json;charset=UTF-8",
+        "Host": base_url,
+        "Connection": "Keep-Alive",
+        "Accept-Encoding": "gzip",
+        "User-Agent": USER_AGENT_OK_HTTP,
+    }
+    payload = {
+        "pushRegId": push_reg_id,
+        "pushType": push_type,
+        "uuid": str(uuid.uuid4()),
+    }
+    return headers, payload

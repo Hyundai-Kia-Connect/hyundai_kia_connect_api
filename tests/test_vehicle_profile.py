@@ -5,6 +5,8 @@ import pytest
 
 from hyundai_kia_connect_api.const import SEAT_LOCATION
 from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
+from hyundai_kia_connect_api.GenesisCciApiEU import GenesisCciApiEU
+from hyundai_kia_connect_api.HyundaiCciApiEU import HyundaiCciApiEU
 from hyundai_kia_connect_api.KiaUvoApiAU import KiaUvoApiAU
 from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
 from hyundai_kia_connect_api.Token import Token
@@ -149,3 +151,77 @@ def test_au_profile_uses_vehicle_headers_without_ccs2_support() -> None:
         session.get.return_value = MagicMock(status_code=200, json=lambda: body)
         impl.update_vehicle_profile(_token(), vehicle)
     assert session.get.call_args.kwargs["headers"]["Ccuccs2protocolsupport"] == "0"
+
+
+@pytest.mark.parametrize(
+    ("option", "expected"),
+    [
+        ({"clmtCtrlOption": 1}, True),
+        ({"clmtCtrlOption": "1"}, True),
+        ({"clmtCtrlOption": 0}, False),
+        ({"clmtCtrlOption": "X"}, None),
+        ({}, None),
+    ],
+)
+def test_eu_profile_climate_duration_gates(
+    option: dict[str, Any], expected: bool | None
+) -> None:
+    vehicle, _ = _eu_read(
+        {
+            "retCode": "S",
+            "resCode": "0000",
+            "resMsg": {"vinInfo": [{"option": option}]},
+        }
+    )
+    assert vehicle.supports.climate_duration_setting is expected
+
+
+def test_eu_profile_missing_option_block_reads_unknown() -> None:
+    vehicle, _ = _eu_read(
+        {"retCode": "S", "resCode": "0000", "resMsg": {"vinInfo": []}}
+    )
+    assert vehicle.supports.climate_duration_setting is None
+
+
+def test_gspa_profile_legacy_read_and_duration() -> None:
+    impl = HyundaiCciApiEU(region=9, brand=2, language="en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=1)
+    with patch.object(impl, "session") as session:
+        session.post.return_value = MagicMock(
+            status_code=200, json=lambda: {"resMsg": {"deviceId": "legacy-id"}}
+        )
+        session.get.return_value = MagicMock(
+            status_code=200,
+            json=lambda: load_fixture(
+                "updates/responses/eu_hyundai_gspa_santa_fe_2026_hev_profile.json"
+            ),
+        )
+        impl.update_vehicle_profile(_token(), vehicle)
+    assert session.post.call_args.args[0].startswith(
+        "https://prd.eu-ccapi.hyundai.com:8080/api/v1/spa/notifications/register"
+    )
+    assert session.get.call_args.args[0].startswith(
+        "https://prd.eu-ccapi.hyundai.com:8080/api/v1/spa/vehicles/VEHICLE-1/profile"
+    )
+    assert session.get.call_args.kwargs["headers"]["ccsp-device-id"] == "legacy-id"
+    # The Santa Fe capture has no clmtCtrlOption key: the flag stays None.
+    assert vehicle.supports.climate_duration_setting is None
+
+
+def test_gspa_profile_http_error_raises() -> None:
+    impl = HyundaiCciApiEU(region=9, brand=2, language="en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=1)
+    with patch.object(impl, "session") as session:
+        session.get.return_value = MagicMock(status_code=503)
+        with pytest.raises(ServiceTemporaryUnavailable):
+            impl.update_vehicle_profile(_token(), vehicle)
+    assert vehicle.supports.climate_duration_setting is None
+
+
+def test_gspa_profile_genesis_skipped() -> None:
+    impl = GenesisCciApiEU(region=9, brand=3, language="en")
+    vehicle = Vehicle(id="VEHICLE-1")
+    with patch.object(impl, "session") as session:
+        impl.update_vehicle_profile(_token(), vehicle)
+    session.get.assert_not_called()
+    session.post.assert_not_called()

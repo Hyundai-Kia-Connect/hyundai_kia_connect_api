@@ -99,6 +99,9 @@ class VehicleSupports:
     ota_progress: bool | None = None
     # vehicle.ota.scheduleupdate protocol
     schedule_update: bool | None = None
+    # Option 1 = the backend applies a caller-supplied remote-climate
+    # duration; 0 = not offered; None = absent, unread or unparsable.
+    climate_duration_setting: bool | None = None
     # Per-seat remote reachability from the vehicle profile's
     # seatHeaterVent block: 0 and 7 mean the seat cannot be reached
     # through remote climate. None = profile block absent or unread.

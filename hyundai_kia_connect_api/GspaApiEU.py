@@ -33,6 +33,7 @@ from .ApiImpl import (
     WindowRequestOptions,
     _fill_schedule_options_from_vehicle,
 )
+from .ApiImplType1 import _check_response_for_errors
 from .cci_auth import CciAuthMixin
 
 if TYPE_CHECKING:
@@ -42,6 +43,8 @@ from .cci_fingerprint import (
     is_gate_rejection,
 )
 from .const import (
+    BRAND_HYUNDAI,
+    BRAND_KIA,
     BRANDS,
     CHARGE_PORT_ACTION,
     CHARGING_CONNECTOR_LOCK_STATE,
@@ -49,12 +52,14 @@ from .const import (
     DISTANCE_UNITS,
     DOMAIN,
     ENGINE_TYPES,
+    EU_LEGACY_SPA_APPS,
     LAMP_MODE,
     ORDER_STATUS,
     PRESSURE_SCALES,
     SEAT_LOCATION,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
+    USER_AGENT_OK_HTTP,
     VALET_MODE_ACTION,
     VEHICLE_LOCK_ACTION,
     WINDOW_STATE,
@@ -96,18 +101,21 @@ from .utils import (
     float_or_none,
     get_child_value,
     int_or_none,
+    legacy_spa_registration_request,
+    legacy_spa_stamp,
     normalize_battery_soc,
     normalize_battery_soh,
     parse_datetime,
     parse_distance_unit,
     pressure_or_none,
+    raise_for_http_status,
     refine_dte_distance,
 )
 from .Vehicle import Vehicle
 
 _LOGGER = logging.getLogger(__name__)
 
-USER_AGENT_OK_HTTP: str = "okhttp/3.12.0"
+
 USER_AGENT_MOZILLA: str = (
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -330,6 +338,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         # requests.Session keeping cookies across the Service Hub calls.
         self._service_hub_tid: str | None = None
         self._service_hub_session: requests.Session | None = None
+        self._legacy_spa_device_id: str = ""
 
         self.session = ApiImplSession()
 
@@ -1515,6 +1524,91 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         # stored-status endpoint is the only location source (#1331).
         if get_child_value(state, "Location.GeoCoord.Latitude") is None:
             self._update_vehicle_gspa_location(token, vehicle)
+
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        """Legacy-SPA vehicle profile on ccapi:8080 — the only clmtCtrlOption
+        source. Authenticated with a legacy app identity (pre-CCI stamp +
+        lazily registered legacy-SPA device id; the CCI uuid is unknown to
+        ccapi:8080) and the CCS token from the login exchange. Genesis is
+        skipped: no verified legacy-SPA profile read.
+        """
+        if BRANDS[self.brand] not in (BRAND_KIA, BRAND_HYUNDAI):
+            return
+        params = EU_LEGACY_SPA_APPS[BRANDS[self.brand]]
+        host, port = params[4], params[5]
+        response = self.session.get(
+            f"https://{host}:{port}/api/v1/spa/vehicles/{vehicle.id}/profile",
+            headers=self._get_legacy_profile_headers(token, vehicle),
+        )
+        raise_for_http_status(response, "vehicle profile")
+        profile = response.json()
+        _check_response_for_errors(profile)
+        level = int_or_none(
+            get_child_value(profile, "resMsg.vinInfo.0.option.clmtCtrlOption")
+        )
+        vehicle.supports.climate_duration_setting = (
+            None if level is None else level == 1
+        )
+
+    def _get_legacy_profile_headers(
+        self, token: Token, vehicle: Vehicle
+    ) -> dict[str, Any]:
+        (
+            legacy_service_id,
+            legacy_app_id,
+            cfb,
+            _push_type,
+            host,
+            port,
+        ) = EU_LEGACY_SPA_APPS[BRANDS[self.brand]]
+        return {
+            "Authorization": token.access_token,
+            "ccsp-service-id": legacy_service_id,
+            "ccsp-application-id": legacy_app_id,
+            "Stamp": legacy_spa_stamp(cfb, legacy_app_id),
+            "ccsp-device-id": self._get_legacy_spa_device_id(),
+            "Host": f"{host}:{port}",
+            "Connection": "Keep-Alive",
+            "Accept-Encoding": "gzip",
+            "Ccuccs2protocolsupport": str(vehicle.ccu_ccs2_protocol_support or 0),
+            "User-Agent": USER_AGENT_OK_HTTP,
+        }
+
+    def _get_legacy_spa_device_id(self) -> str:
+        if not self._legacy_spa_device_id:
+            (
+                legacy_service_id,
+                legacy_app_id,
+                cfb,
+                push_type,
+                host,
+                port,
+            ) = EU_LEGACY_SPA_APPS[BRANDS[self.brand]]
+            base_url = f"{host}:{port}"
+            headers, payload = legacy_spa_registration_request(
+                base_url,
+                legacy_app_id,
+                cfb,
+                legacy_service_id,
+                push_type,
+                str(uuid.uuid4())[:64],
+            )
+            response = self.session.post(
+                f"https://{base_url}/api/v1/spa/notifications/register",
+                headers=headers,
+                json=payload,
+            )
+            if response.status_code != 200:
+                _LOGGER.debug(
+                    f"{DOMAIN} - legacy device register failed:"
+                    f" HTTP {response.status_code}"
+                )
+                return ""
+            response_json = response.json()
+            self._legacy_spa_device_id = response_json.get("resMsg", {}).get(
+                "deviceId", ""
+            )
+        return self._legacy_spa_device_id
 
     def _get_location_stored_status(
         self, token: Token, vehicle: Vehicle

@@ -1,6 +1,5 @@
 """ApiImplType1.py"""
 
-import base64
 import datetime as dt
 import functools
 import logging
@@ -8,7 +7,6 @@ import math
 import random
 import threading
 import time
-import uuid
 from collections.abc import Callable, Sequence
 from time import sleep
 from typing import Any, cast
@@ -42,6 +40,7 @@ from .const import (
     SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
+    USER_AGENT_OK_HTTP,
     VALET_MODE_ACTION,
     VEHICLE_LOCK_ACTION,
     PressureUnit,
@@ -68,6 +67,8 @@ from .utils import (
     get_hex_temp_into_index,
     get_index_into_hex_temp,
     int_or_none,
+    legacy_spa_registration_request,
+    legacy_spa_stamp,
     normalize_battery_soc,
     normalize_battery_soh,
     parse_datetime,
@@ -85,8 +86,6 @@ from .Vehicle import (
     TripInfo,
     Vehicle,
 )
-
-USER_AGENT_OK_HTTP: str = "okhttp/3.12.0"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -254,6 +253,12 @@ class ApiImplType1(ApiImpl):
         vehicle.driver_seat_location = SEAT_LOCATIONS.get(
             get_child_value(profile, "vinInfo.0.option.drvSeatLoc")
         )
+
+        level = int_or_none(get_child_value(profile, "vinInfo.0.option.clmtCtrlOption"))
+        vehicle.supports.climate_duration_setting = (
+            None if level is None else level == 1
+        )
+
         vent = get_child_value(profile, "vinInfo.0.option.seatHeaterVent")
         if not isinstance(vent, dict):
             return
@@ -2335,30 +2340,21 @@ class ApiImplType1(ApiImpl):
         _ = self.session.post(url, json=payload, headers=headers, cookies=cookies)
 
     def _get_stamp(self) -> str:
-        raw_data = f"{self.APP_ID}:{int(dt.datetime.now().timestamp())}".encode()
-        result = bytes(b1 ^ b2 for b1, b2 in zip(self.CFB, raw_data))
-        return base64.b64encode(result).decode("utf-8")
+        return legacy_spa_stamp(self.CFB, self.APP_ID)
 
     def _get_device_id(self, stamp: str) -> str:
         my_hex = f"{random.randrange(10**80):064x}"
         registration_id = my_hex[:64]
         url = self.SPA_API_URL + "notifications/register"
-        payload = {
-            "pushRegId": registration_id,
-            "pushType": self.PUSH_TYPE,
-            "uuid": str(uuid.uuid4()),
-        }
-
-        headers = {
-            "ccsp-service-id": self.CCSP_SERVICE_ID,
-            "ccsp-application-id": self.APP_ID,
-            "Stamp": stamp,
-            "Content-Type": "application/json;charset=UTF-8",
-            "Host": self.BASE_URL,
-            "Connection": "Keep-Alive",
-            "Accept-Encoding": "gzip",
-            "User-Agent": USER_AGENT_OK_HTTP,
-        }
+        headers, payload = legacy_spa_registration_request(
+            self.BASE_URL,
+            self.APP_ID,
+            self.CFB,
+            self.CCSP_SERVICE_ID,
+            self.PUSH_TYPE,
+            registration_id,
+            stamp=stamp,
+        )
 
         _LOGGER.debug(f"{DOMAIN} - Get Device ID request: {url} {headers} {payload}")
         response = self.session.post(url, headers=headers, json=payload)

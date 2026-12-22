@@ -11,6 +11,8 @@ BRAND_HYUNDAI = "Hyundai"
 BRAND_GENESIS = "Genesis"
 BRANDS = {1: BRAND_KIA, 2: BRAND_HYUNDAI, 3: BRAND_GENESIS}
 
+USER_AGENT_OK_HTTP: str = "okhttp/3.12.0"
+
 EU_LEGACY_SPA_APPS: dict[str, tuple[str, str, bytes, str, str, int]] = {
     BRAND_KIA: (
         "fdc85c00-0a2f-4c64-bcb4-2cfb1500730a",
