@@ -939,7 +939,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             return
         if valid_until.tzinfo is None:
             valid_until = valid_until.replace(tzinfo=dt.UTC)
-        if valid_until - dt.timedelta(seconds=60) <= dt.datetime.now(dt.UTC):
+        # valid_until already sits CCI_TOKEN_REFRESH_MARGIN_SECONDS before the
+        # server-side expiry, so no further margin here.
+        if valid_until <= dt.datetime.now(dt.UTC):
             raise AuthenticationTokenExpiredError(
                 "CCS token expired — refresh required"
             )
