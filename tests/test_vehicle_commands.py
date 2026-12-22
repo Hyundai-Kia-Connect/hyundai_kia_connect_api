@@ -695,8 +695,20 @@ def test_legacy_climate_seat_options_gated(
         ),
         # Toggle-only: both slots turn on with the vehicle's own days/time/temp.
         ScheduleChargingClimateRequestOptions(climate_enabled=True),
+        # Above the FATC clamp: the CA picker table runs to 32 °C, the write
+        # rounds to the 0.5 °C step without clamping.
+        ScheduleChargingClimateRequestOptions(
+            first_departure=ScheduleChargingClimateRequestOptions.DepartureOptions(
+                enabled=True,
+                climate_enabled=True,
+                days=[2, 3, 4],
+                time=dt.time(7, 40),
+                temperature=28.5,
+                defrost=True,
+            )
+        ),
     ],
-    ids=["explicit_slot", "climate_toggle"],
+    ids=["explicit_slot", "climate_toggle", "unclamped"],
 )
 def test_ca_schedule_hvac_payload(
     options: ScheduleChargingClimateRequestOptions,

@@ -28,7 +28,6 @@ from .ApiImpl import (
     ScheduleChargingClimateRequestOptions,
     _fill_schedule_options_from_vehicle,
     _guard_schedule_temperature,
-    _rounded_climate_temperature,
     _schedule_charging_scopes,
     _vehicle_temperature_unit,
 )
@@ -1880,10 +1879,11 @@ class KiaUvoApiCA(ApiImpl):
             def _hvac_set(
                 dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
             ) -> dict[str, Any]:
-                temp = _rounded_climate_temperature(
-                    dep.temperature if dep.temperature is not None else 21.0,
-                    temperature_unit,
-                )
+                temp = dep.temperature if dep.temperature is not None else 21.0
+                if temperature_unit == 0:
+                    # The CA apps pick off a 17-32 °C table in 0.5 °C steps;
+                    # round to the step. The FATC 17-27 clamp is EU-only.
+                    temp = round(temp * 2.0) / 2.0
                 # airCtrl: the app sends the car's stored value back (1 in
                 # every capture); reservHVACflag is the enable.
                 return {
