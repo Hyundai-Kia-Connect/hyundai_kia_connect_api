@@ -878,10 +878,15 @@ def test_update_vehicle_gspa_data_reads_live_software_key():
     token = _make_token()
     vehicle = Vehicle(id="test-id")
     vehicle.id = "car-123"
-    with patch.object(
-        api,
-        "get_software_version",
-        return_value={"currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312"},
+    with (
+        patch.object(
+            api,
+            "get_software_version",
+            return_value={"currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312"},
+        ),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
     assert vehicle.software_version == "SV1.EUR.ccNC.001.002.260312"
@@ -892,13 +897,18 @@ def test_update_vehicle_gspa_data_reads_map_version():
     token = _make_token()
     vehicle = Vehicle(id="test-id")
     vehicle.id = "car-123"
-    with patch.object(
-        api,
-        "get_software_version",
-        return_value={
-            "currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312",
-            "currentMapVersion": "EUR.18.47.47.400.941.0",
-        },
+    with (
+        patch.object(
+            api,
+            "get_software_version",
+            return_value={
+                "currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312",
+                "currentMapVersion": "EUR.18.47.47.400.941.0",
+            },
+        ),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
     assert vehicle.map_version == "EUR.18.47.47.400.941.0"

@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 import pytest
 from Crypto.PublicKey import RSA
 from urllib3 import HTTPResponse
-from urllib3.connectionpool import HTTPConnectionPool
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 from hyundai_kia_connect_api.const import REGION_EUROPE_CCI
 from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
@@ -69,7 +69,11 @@ class Wire:
 @pytest.fixture
 def wire() -> Iterator[Wire]:
     w = Wire()
-    with patch.object(HTTPConnectionPool, "_make_request", new=w.serve):
+    with (
+        patch.object(HTTPConnectionPool, "_make_request", new=w.serve),
+        # Behind an HTTPS proxy, urllib3 opens the tunnel before _make_request.
+        patch.object(HTTPSConnectionPool, "_prepare_proxy"),
+    ):
         yield w
 
 
