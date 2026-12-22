@@ -257,9 +257,12 @@ class Vehicle:
     # Cached-failure flags for GSPA query endpoints (reset by force refresh).
     # _ota_checked: True after the first OTA check (no re-check until force
     # refresh); _valet_failed: True after a failed valet read, so later
-    # polls skip it until force refresh resets it.
+    # polls skip it until force refresh resets it. The Driving Insight
+    # feature list caches the /vehicle/{vin} read the same way
+    # (None = never read; [] = read, no features enabled).
     _ota_checked: bool = False
     _valet_failed: bool = False
+    driving_insight_supported_features: list[str] | None = None
 
     # Push identity (per-vehicle level). mqtt_vehicle_id = topic infix,
     # distinct from Token.mqtt_client_id (the device-level registration id).
@@ -279,9 +282,6 @@ class Vehicle:
     tire_pressure_front_right: float | None = None
     tire_pressure_rear_left: float | None = None
     tire_pressure_rear_right: float | None = None
-    # Driving Insight (DI) supportedFeatures (/vehicle/{vin}, EU CCI) —
-    # None = never read; [] = read, no features enabled for the vehicle.
-    driving_insight_supported_features: list[str] | None = None
     # Tire-pressure display unit (PressureUnit IntEnum). Single source of truth;
     # the per-tire *_unit properties below derive the label from this (no
     # duplicate storage). HA entities read tire_pressure_<pos>_unit for

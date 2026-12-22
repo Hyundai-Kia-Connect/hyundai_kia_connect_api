@@ -128,8 +128,6 @@ class KiaCciApiEU(DrivingInsightMixin, MqttServiceHubMixin, GspaApiEU):
     REQUEST_ID_HEADER = "X-Request-Id"
     DEVICE_ID_HEADER = "X-Userdevice-Id"
 
-    # Driving Insight reads, live-verified on a PV5 by the #1319/#1320
-    # reporter.
     DI_BASE_URL = "https://apigw-eu.hmg-corp.io/di-kia-eu/v0100"
     DRIVING_INSIGHT_VERIFIED = True
 
