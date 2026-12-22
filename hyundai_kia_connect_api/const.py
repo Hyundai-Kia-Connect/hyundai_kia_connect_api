@@ -1,5 +1,6 @@
 """const.py"""
 
+import base64
 import datetime
 from enum import Enum, IntEnum
 
@@ -9,6 +10,43 @@ BRAND_KIA = "Kia"
 BRAND_HYUNDAI = "Hyundai"
 BRAND_GENESIS = "Genesis"
 BRANDS = {1: BRAND_KIA, 2: BRAND_HYUNDAI, 3: BRAND_GENESIS}
+
+# Legacy (pre-CCI) SPA app identity per brand — service id, app id, CFB,
+# push type, vehicle-api host, port. KiaUvoApiEU derives its login
+# constants from this; GspaApiEU reads legacy profiles on ccapi:8080. An
+# app-key rotation is a one-table edit.
+EU_LEGACY_SPA_APPS: dict[str, tuple[str, str, bytes, str, str, int]] = {
+    BRAND_KIA: (
+        "fdc85c00-0a2f-4c64-bcb4-2cfb1500730a",
+        "a2b8469b-30a3-4361-8e13-6fceea8fbe74",
+        base64.b64decode(
+            "wLTVxwidmH8CfJYBWSnHD6E0huk0ozdiuygB4hLkM5XCgzAL1Dk5sE36d/bx5PFMbZs="
+        ),
+        "APNS",
+        "prd.eu-ccapi.kia.com",
+        8080,
+    ),
+    BRAND_HYUNDAI: (
+        "6d477c38-3ca4-4cf3-9557-2a1929a94654",
+        "014d2225-8495-4735-812d-2616334fd15d",
+        base64.b64decode(
+            "RFtoRq/vDXJmRndoZaZQyfOot7OrIqGVFj96iY2WL3yyH5Z/pUvlUhqmCxD2t+D65SQ="
+        ),
+        "GCM",
+        "prd.eu-ccapi.hyundai.com",
+        8080,
+    ),
+    BRAND_GENESIS: (
+        "3020afa2-30ff-412a-aa51-d28fbe901e10",
+        "f11f2b86-e0e7-4851-90df-5600b01d8b70",
+        base64.b64decode(
+            "RFtoRq/vDXJmRndoZaZQyYo3/qFLtVReW8P7utRPcc0ZxOzOELm9mexvviBk/qqIp4A="
+        ),
+        "GCM",
+        "prd-eu-ccapi.genesis.com",
+        443,
+    ),
+}
 
 GOOGLE = "google"
 OPENSTREETMAP = "openstreetmap"
