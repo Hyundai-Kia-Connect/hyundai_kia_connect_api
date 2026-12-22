@@ -985,7 +985,9 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
                         summary.distance, trip.distance
                     )
                     summary.avg_speed += trip.avg_speed
-                    summary.max_speed = max(trip.max_speed, summary.max_speed)
+                    summary.max_speed = max(
+                        cast(int, trip.max_speed), cast(int, summary.max_speed)
+                    )
 
                 summary.avg_speed = round(
                     cast(float, summary.avg_speed) / month_trip_info_count, 1
@@ -1061,7 +1063,9 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
                         summary.distance, trip.distance
                     )
                     summary.avg_speed += trip.avg_speed
-                    summary.max_speed = max(trip.max_speed, summary.max_speed)
+                    summary.max_speed = max(
+                        cast(int, trip.max_speed), cast(int, summary.max_speed)
+                    )
 
                 summary.avg_speed = round(
                     cast(float, summary.avg_speed) / day_trip_info_count, 1
