@@ -11,10 +11,6 @@ BRAND_HYUNDAI = "Hyundai"
 BRAND_GENESIS = "Genesis"
 BRANDS = {1: BRAND_KIA, 2: BRAND_HYUNDAI, 3: BRAND_GENESIS}
 
-# Legacy (pre-CCI) SPA app identity per brand — service id, app id, CFB,
-# push type, vehicle-api host, port. KiaUvoApiEU derives its login
-# constants from this; GspaApiEU reads legacy profiles on ccapi:8080. An
-# app-key rotation is a one-table edit.
 EU_LEGACY_SPA_APPS: dict[str, tuple[str, str, bytes, str, str, int]] = {
     BRAND_KIA: (
         "fdc85c00-0a2f-4c64-bcb4-2cfb1500730a",
