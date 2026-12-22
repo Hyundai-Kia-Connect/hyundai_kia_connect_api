@@ -73,6 +73,50 @@ def test_eu_profile_driver_seat_location() -> None:
     assert vehicle.driver_seat_location is SEAT_LOCATION.LEFT
 
 
+def test_eu_profile_seat_heaters_all_unreachable() -> None:
+    # The e-Niro capture carries seatHeaterVent 0 for every seat, so no
+    # seat can be reached by remote climate.
+    vehicle, _ = _eu_read(
+        load_fixture("updates/responses/eu_kia_eniro_2021_profile.json")
+    )
+    assert vehicle.supports.remote_seat_heater_front_left is False
+    assert vehicle.supports.remote_seat_heater_front_right is False
+    assert vehicle.supports.remote_seat_heater_rear_left is False
+    assert vehicle.supports.remote_seat_heater_rear_right is False
+
+
+def test_eu_profile_seat_heaters_supported_levels() -> None:
+    # Gate edges no capture contains: string values coerce, 7 stays
+    # unreachable.
+    impl = KiaUvoApiEU(1, 2, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=0)
+    body = {
+        "retCode": "S",
+        "resCode": "0000",
+        "resMsg": {
+            "vinInfo": [
+                {
+                    "option": {
+                        "seatHeaterVent": {
+                            "flSeatHeat": 6,
+                            "frSeatHeat": "6",
+                            "rlSeatHeat": 2,
+                            "rrSeatHeat": 7,
+                        }
+                    }
+                }
+            ]
+        },
+    }
+    with patch.object(impl, "session") as session:
+        session.get.return_value = MagicMock(status_code=200, json=lambda: body)
+        impl.update_vehicle_profile(_token(), vehicle)
+    assert vehicle.supports.remote_seat_heater_front_left is True
+    assert vehicle.supports.remote_seat_heater_front_right is True
+    assert vehicle.supports.remote_seat_heater_rear_left is True
+    assert vehicle.supports.remote_seat_heater_rear_right is False
+
+
 def test_eu_profile_unknown_driver_seat_location() -> None:
     body = {
         "retCode": "S",

@@ -254,6 +254,20 @@ class ApiImplType1(ApiImpl):
         vehicle.driver_seat_location = SEAT_LOCATIONS.get(
             get_child_value(profile, "vinInfo.0.option.drvSeatLoc")
         )
+        vent = get_child_value(profile, "vinInfo.0.option.seatHeaterVent")
+        if not isinstance(vent, dict):
+            return
+
+        def _supported(key: str) -> bool:
+            level = vent.get(key)
+            if isinstance(level, str) and level.isdigit():
+                level = int(level)
+            return level is not None and level not in (0, 7)
+
+        vehicle.supports.remote_seat_heater_front_left = _supported("flSeatHeat")
+        vehicle.supports.remote_seat_heater_front_right = _supported("frSeatHeat")
+        vehicle.supports.remote_seat_heater_rear_left = _supported("rlSeatHeat")
+        vehicle.supports.remote_seat_heater_rear_right = _supported("rrSeatHeat")
 
     def _get_time_from_string(self, value: Any, timesection: Any) -> dt.time | None:
         if value is None:
@@ -1996,15 +2010,32 @@ class ApiImplType1(ApiImpl):
                 options_map["wheelHeating"] = options.steering_wheel
             if options.side_rear_mirror_heating is not None:
                 options_map["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-            seat_cmds = {}
+            # False comes from the vehicle profile; None means unknown and
+            # the request keeps the pre-profile behavior.
+            sup = vehicle.supports
+            reachable = {
+                "drvSeatOptCmd": sup.remote_seat_heater_front_left,
+                "astSeatOptCmd": sup.remote_seat_heater_front_right,
+                "rlSeatOptCmd": sup.remote_seat_heater_rear_left,
+                "rrSeatOptCmd": sup.remote_seat_heater_rear_right,
+            }
+            seat_cmds: dict[str, Any] = {}
             for seat, level in (
                 ("drvSeatOptCmd", options.front_left_seat),
                 ("astSeatOptCmd", options.front_right_seat),
                 ("rlSeatOptCmd", options.rear_left_seat),
                 ("rrSeatOptCmd", options.rear_right_seat),
             ):
-                if level is not None:
-                    seat_cmds[seat] = level
+                if level is None:
+                    continue
+                # None means the profile was not read: keep sending the seat.
+                if reachable[seat] is False:
+                    _LOGGER.warning(
+                        f"{DOMAIN} - vehicle profile marks {seat} unreachable; "
+                        "climate starts without it"
+                    )
+                    continue
+                seat_cmds[seat] = level
             if seat_cmds:
                 options_map["seatHeaterVentCMD"] = seat_cmds
             _LOGGER.debug(f"{DOMAIN} - Start Climate Action Request: {payload}")

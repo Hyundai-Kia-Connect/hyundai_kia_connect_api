@@ -99,6 +99,13 @@ class VehicleSupports:
     ota_progress: bool | None = None
     # vehicle.ota.scheduleupdate protocol
     schedule_update: bool | None = None
+    # Per-seat remote reachability from the vehicle profile's
+    # seatHeaterVent block: 0 and 7 mean the seat cannot be reached
+    # through remote climate. None = profile block absent or unread.
+    remote_seat_heater_front_left: bool | None = None
+    remote_seat_heater_front_right: bool | None = None
+    remote_seat_heater_rear_left: bool | None = None
+    remote_seat_heater_rear_right: bool | None = None
 
 
 def _deprecated_supports_alias(alias: str, item: str) -> property:
