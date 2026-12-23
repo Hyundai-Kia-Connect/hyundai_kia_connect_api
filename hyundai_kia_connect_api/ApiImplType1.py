@@ -2176,7 +2176,7 @@ class ApiImplType1(ApiImpl):
         # the car does nothing. The CCS2 call is seat-based; unset seats are
         # omitted. 0 = close, 1 = open, 2 = ventilate. front_left/front_right
         # are physical sides, so on RHD the driver seat is the front-right.
-        drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
+        drv_seat_loc = self._get_drv_seat_loc(vehicle)
         if drv_seat_loc == SEAT_LOCATION.RIGHT:
             drv_state, psg_state = options.front_right, options.front_left
         else:

@@ -47,6 +47,7 @@ def _send_windows(
     ccs2: int,
     options: WindowRequestOptions,
     odometer_unit: str | None = None,
+    driver_seat_location: SEAT_LOCATION | None = None,
 ) -> dict[str, Any]:
     sent: list[dict[str, Any]] = []
 
@@ -79,6 +80,7 @@ def _send_windows(
         year=2024,
         engine_type=ENGINE_TYPES.EV,
         ccu_ccs2_protocol_support=ccs2,
+        driver_seat_location=driver_seat_location,
     )
     vehicle._odometer_unit = odometer_unit
     with patch.object(requests.Session, "request", fake_request):
@@ -140,12 +142,15 @@ def test_eu_ccs2_miles_swap_front_sides_only() -> None:
     }
 
 
-def test_eu_ccs2_seat_location_override_wins_over_odometer() -> None:
-    options = WindowRequestOptions(
-        front_left=WINDOW_STATE.OPEN,
+def test_eu_ccs2_vehicle_driver_seat_location_wins_over_odometer() -> None:
+    options = WindowRequestOptions(front_left=WINDOW_STATE.OPEN)
+    call = _send_windows(
+        REGION_EUROPE,
+        1,
+        options,
+        LENGTH_KILOMETERS,
         driver_seat_location=SEAT_LOCATION.RIGHT,
     )
-    call = _send_windows(REGION_EUROPE, 1, options, LENGTH_KILOMETERS)
     assert call["body"] == {"psgSeatWindow": 1, "drvSeatLoc": "R"}
 
 

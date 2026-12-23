@@ -35,7 +35,10 @@ def _key(mapping: dict[int, str], value: str) -> int:
 
 
 def _send_windows(
-    brand: str, ccs2: int, options: WindowRequestOptions
+    brand: str,
+    ccs2: int,
+    options: WindowRequestOptions,
+    driver_seat_location: SEAT_LOCATION | None = None,
 ) -> list[dict[str, Any]]:
     sent: list[dict[str, Any]] = []
 
@@ -68,6 +71,7 @@ def _send_windows(
         year=2024,
         engine_type=ENGINE_TYPES.EV,
         ccu_ccs2_protocol_support=ccs2,
+        driver_seat_location=driver_seat_location,
     )
     with patch.object(requests.Session, "request", fake_request):
         assert api.set_windows_state(token, vehicle, options) == "MSG-1"
@@ -115,14 +119,15 @@ def test_au_ccs2_front_sides_swap_on_rhd() -> None:
     }
 
 
-def test_au_ccs2_curtains_and_override_seat_location() -> None:
+def test_au_ccs2_curtains_follow_vehicle_driver_seat_location() -> None:
     options = WindowRequestOptions(
         front_left=WINDOW_STATE.OPEN,
         rear_left_curtain=WINDOW_STATE.CLOSED,
         rear_right_curtain=WINDOW_STATE.OPEN,
-        driver_seat_location=SEAT_LOCATION.LEFT,
     )
-    (call,) = _window_calls(_send_windows(BRAND_KIA, 1, options))
+    (call,) = _window_calls(
+        _send_windows(BRAND_KIA, 1, options, driver_seat_location=SEAT_LOCATION.LEFT)
+    )
     assert call["body"] == {
         "drvSeatWindow": 1,
         "rlSeatWindowCurtain": 0,
