@@ -1594,9 +1594,6 @@ class KiaUvoApiCA(ApiImpl):
         response = self.sessions.post(url, headers=headers)
         response = response.json()
 
-        response = self.sessions.post(url, headers=headers)
-        response = response.json()
-
         response_code = response.get("responseHeader", {}).get("responseCode")
         if response_code == 1:
             # Error envelope - no result/transaction block to read
