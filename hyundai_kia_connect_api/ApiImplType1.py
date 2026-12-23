@@ -2161,18 +2161,46 @@ class ApiImplType1(ApiImpl):
         _check_response_for_errors(response)
         return cast(str, response["msgId"])
 
+    def _window_control_request(
+        self, vehicle: Vehicle, options: WindowRequestOptions
+    ) -> tuple[str, dict[str, Any]]:
+        """Path (under vehicles/<id>/) and body of the window control call."""
+        if not vehicle.ccu_ccs2_protocol_support:
+            return "control/windowcurtain", {
+                "backLeft": options.back_left,
+                "backRight": options.back_right,
+                "frontLeft": options.front_left,
+                "frontRight": options.front_right,
+            }
+        # CCS2 ignores the legacy body: the gateway returns resCode 0000 and
+        # the car does nothing. The CCS2 call is seat-based; unset seats are
+        # omitted. 0 = close, 1 = open, 2 = ventilate. front_left/front_right
+        # are physical sides, so on RHD the driver seat is the front-right.
+        drv_seat_loc = self._get_drv_seat_loc(vehicle)
+        if drv_seat_loc == SEAT_LOCATION.RIGHT:
+            drv_state, psg_state = options.front_right, options.front_left
+        else:
+            drv_state, psg_state = options.front_left, options.front_right
+        seats = {
+            "drvSeatWindow": drv_state,
+            "psgSeatWindow": psg_state,
+            "rlSeatWindow": options.back_left,
+            "rrSeatWindow": options.back_right,
+            "rlSeatWindowCurtain": options.rear_left_curtain,
+            "rrSeatWindowCurtain": options.rear_right_curtain,
+        }
+        payload: dict[str, Any] = {
+            key: state.value for key, state in seats.items() if state is not None
+        }
+        payload["drvSeatLoc"] = drv_seat_loc
+        return "ccs2/control/windowcurtain", payload
+
     @_retry_on_device_id_error
     def set_windows_state(
         self, token: Token, vehicle: Vehicle, options: WindowRequestOptions
     ) -> str:
-        url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/windowcurtain"
-
-        payload = {
-            "backLeft": options.back_left,
-            "backRight": options.back_right,
-            "frontLeft": options.front_left,
-            "frontRight": options.front_right,
-        }
+        path, payload = self._window_control_request(vehicle, options)
+        url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/" + path
         _LOGGER.debug(f"{DOMAIN} - Window State Action Request: {payload}")
         response = self.session.post(
             url, json=payload, headers=self._get_control_headers(token, vehicle)
