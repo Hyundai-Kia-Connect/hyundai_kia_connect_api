@@ -2758,7 +2758,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         (202 on a PV5) but the behavioral difference is unverified, so
         the library keeps the plain door-lock/door-unlock surface.
         """
-        self._raise_if_capabilities_say_no(
+        raise_if_capabilities_say_no(
             vehicle,
             "door_lock" if action == VEHICLE_LOCK_ACTION.LOCK else "door_unlock",
             "door lock/unlock",
@@ -2782,7 +2782,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
     def charge_port_action(
         self, token: Token, vehicle: Vehicle, action: CHARGE_PORT_ACTION
     ) -> str:
-        self._raise_if_capabilities_say_no(
+        raise_if_capabilities_say_no(
             vehicle,
             "charge_port_open"
             if action == CHARGE_PORT_ACTION.OPEN
@@ -2808,7 +2808,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
     def turn_off_lamp(
         self, token: Token, vehicle: Vehicle, mode: LAMP_MODE = LAMP_MODE.ALL_OFF
     ) -> str:
-        self._raise_if_capabilities_say_no(vehicle, "lamp_off", "lamp off")
+        raise_if_capabilities_say_no(vehicle, "lamp_off", "lamp off")
         return self._gspa_control_command(
             token, vehicle, "lamp", {"command": mode.value}
         )
@@ -2874,7 +2874,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
     def start_climate(
         self, token: Token, vehicle: Vehicle, options: ClimateRequestOptions
     ) -> str:
-        self._raise_if_capabilities_say_no(vehicle, "climate_start", "climate start")
+        raise_if_capabilities_say_no(vehicle, "climate_start", "climate start")
         body: dict[str, Any] = {"command": "start"}
         if options.set_temp is not None:
             body["hvacTemp"] = str(options.set_temp)
@@ -3514,17 +3514,6 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - GSPA ota-updates GET failed")
             return None
-
-    @staticmethod
-    def _raise_if_capabilities_say_no(vehicle: Vehicle, item: str, label: str) -> None:
-        """Skip the request when the carinfo block reports the feature off.
-
-        Only an explicit False raises; unknown (None) and True proceed.
-        """
-        if getattr(vehicle.supports, item, None) is False:
-            raise UnsupportedControlError(
-                f"Vehicle capability reports {label} unsupported"
-            )
 
     def _get_carinfo(self, token: Token, vehicle: Vehicle) -> dict[str, Any] | None:
         """GET /gspa/v1/vehicles/{carId}/profile — GSPA carinfo payload."""

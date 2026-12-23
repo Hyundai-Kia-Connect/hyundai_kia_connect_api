@@ -7,17 +7,22 @@ import re
 import uuid
 from collections.abc import Sequence
 from enum import IntEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import requests
 
 from .const import DISTANCE_UNITS, USER_AGENT_OK_HTTP
+
+if TYPE_CHECKING:
+    from .Vehicle import Vehicle
+
 from .exceptions import (
     APIError,
     AuthenticationError,
     HyundaiKiaException,
     RateLimitingError,
     ServiceTemporaryUnavailable,
+    UnsupportedControlError,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +57,15 @@ def raise_for_http_status(
     if status == 401 and not issubclass(error, AuthenticationError):
         raise AuthenticationError(message)
     raise error(message)
+
+
+def raise_if_capabilities_say_no(vehicle: "Vehicle", item: str, label: str) -> None:
+    """Raise when the capability block reports the feature off.
+
+    Only an explicit False raises; unknown (None) and True proceed.
+    """
+    if getattr(vehicle.supports, item, None) is False:
+        raise UnsupportedControlError(f"Vehicle capability reports {label} unsupported")
 
 
 def to_int_enum[T: IntEnum](
