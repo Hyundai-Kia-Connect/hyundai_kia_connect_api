@@ -39,6 +39,7 @@ from .const import (
     ORDER_STATUS,
     PRESSURE_SCALES,
     SEAT_LOCATION,
+    SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
     VALET_MODE_ACTION,
@@ -72,6 +73,7 @@ from .utils import (
     parse_datetime,
     parse_distance_unit,
     pressure_or_none,
+    raise_for_http_status,
     refine_dte_distance,
     window_is_open,
 )
@@ -235,6 +237,38 @@ class ApiImplType1(ApiImpl):
         vehicle.supports.svm = False
         return vehicle
 
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        url = self.SPA_API_URL + "vehicles/" + vehicle.id + "/profile"
+        response = self.session.get(
+            url, headers=self._get_vehicle_headers(token, vehicle)
+        )
+        raise_for_http_status(response, "vehicle profile")
+        data = response.json()
+        _LOGGER.debug(f"{DOMAIN} - get_vehicle_profile response: {data}")
+        _check_response_for_errors(data)
+        self._update_vehicle_profile_properties(vehicle, data.get("resMsg"))
+
+    def _update_vehicle_profile_properties(
+        self, vehicle: Vehicle, profile: dict[str, Any]
+    ) -> None:
+        vehicle.driver_seat_location = SEAT_LOCATIONS.get(
+            get_child_value(profile, "vinInfo.0.option.drvSeatLoc")
+        )
+        vent = get_child_value(profile, "vinInfo.0.option.seatHeaterVent")
+        if not isinstance(vent, dict):
+            return
+
+        def _supported(key: str) -> bool:
+            level = vent.get(key)
+            if isinstance(level, str) and level.isdigit():
+                level = int(level)
+            return level is not None and level not in (0, 7)
+
+        vehicle.supports.remote_seat_heater_front_left = _supported("flSeatHeat")
+        vehicle.supports.remote_seat_heater_front_right = _supported("frSeatHeat")
+        vehicle.supports.remote_seat_heater_rear_left = _supported("rlSeatHeat")
+        vehicle.supports.remote_seat_heater_rear_right = _supported("rrSeatHeat")
+
     def _get_time_from_string(self, value: Any, timesection: Any) -> dt.time | None:
         if value is None:
             return None
@@ -309,12 +343,12 @@ class ApiImplType1(ApiImpl):
         if get_child_value(state, "status.odometer.value"):
             vehicle.odometer = (
                 get_child_value(state, "status.odometer.value"),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.odometer.unit",
                     )
-                ],
+                ),
             )
         vehicle.car_battery_percentage = normalize_battery_soc(
             get_child_value(state, "status.battery.batSoc")
@@ -339,7 +373,7 @@ class ApiImplType1(ApiImpl):
                         )
                     ],
                 )
-            except (ValueError, IndexError):
+            except (ValueError, IndexError, KeyError):
                 _LOGGER.debug(f"{DOMAIN} - Unparsable airTemp value: {air_temp_value}")
         vehicle.defrost_is_on = get_child_value(state, "status.defrost")
         steer_wheel_heat = get_child_value(state, "status.steerWheelHeat")
@@ -444,12 +478,12 @@ class ApiImplType1(ApiImpl):
                     ),
                     1,
                 ),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
                     )
-                ],
+                ),
             )
         if (
             get_child_value(
@@ -468,12 +502,12 @@ class ApiImplType1(ApiImpl):
                     ),
                     1,
                 ),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
                     )
-                ],
+                ),
             )
         vehicle.ev_estimated_current_charge_duration = (
             get_child_value(state, "status.evStatus.remainTime2.atc.value"),
@@ -516,12 +550,12 @@ class ApiImplType1(ApiImpl):
                     state,
                     "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
                 ),
-                DISTANCE_UNITS[
+                DISTANCE_UNITS.get(
                     get_child_value(
                         state,
                         "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit",
                     )
-                ],
+                ),
             )
         elif get_child_value(
             state,
@@ -532,7 +566,7 @@ class ApiImplType1(ApiImpl):
                     state,
                     "status.dte.value",
                 ),
-                DISTANCE_UNITS[get_child_value(state, "status.dte.unit")],
+                DISTANCE_UNITS.get(get_child_value(state, "status.dte.unit")),
             )
 
         vehicle.ev_target_range_charge_AC = (
@@ -540,24 +574,24 @@ class ApiImplType1(ApiImpl):
                 state,
                 "status.evStatus.reservChargeInfos.targetSOClist.1.dte.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
+            DISTANCE_UNITS.get(
                 get_child_value(
                     state,
                     "status.evStatus.reservChargeInfos.targetSOClist.1.dte.rangeByFuel.totalAvailableRange.unit",
                 )
-            ],
+            ),
         )
         vehicle.ev_target_range_charge_DC = (
             get_child_value(
                 state,
                 "status.evStatus.reservChargeInfos.targetSOClist.0.dte.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
+            DISTANCE_UNITS.get(
                 get_child_value(
                     state,
                     "status.evStatus.reservChargeInfos.targetSOClist.0.dte.rangeByFuel.totalAvailableRange.unit",
                 )
-            ],
+            ),
         )
         vehicle.ev_first_departure_enabled = get_child_value(
             state,
@@ -724,7 +758,7 @@ class ApiImplType1(ApiImpl):
         if outside_temp is not None and outside_temp_unit is not None:
             vehicle.outside_temperature = (
                 outside_temp,
-                TEMPERATURE_UNITS[outside_temp_unit],
+                TEMPERATURE_UNITS.get(outside_temp_unit),
             )
 
         defrost_is_on = get_child_value(state, "Body.Windshield.Front.Defog.State")
@@ -753,12 +787,13 @@ class ApiImplType1(ApiImpl):
 
         # TODO: status.sideMirrorHeat
 
+        row1_left, row1_right = self._row1_physical_seat_names(vehicle)
         vehicle.front_left_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Driver.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_left}.Climate.State")
         )
 
         vehicle.front_right_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "Cabin.Seat.Row1.Passenger.Climate.State")
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_right}.Climate.State")
         )
 
         vehicle.rear_left_seat_status = SEAT_STATUS.get(
@@ -806,11 +841,14 @@ class ApiImplType1(ApiImpl):
             get_child_value(state, "Body.Lights.Hazard.Alert")
         )
 
+        # Row1 Driver/Passenger is seat-based; front_left/right are physical
+        # sides (hyundai_kia_connect_api#1655). Reuse the names already
+        # resolved for the front seats.
         vehicle.front_left_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Driver.Open"
+            state, f"Cabin.Door.Row1.{row1_left}.Open"
         )
         vehicle.front_right_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Passenger.Open"
+            state, f"Cabin.Door.Row1.{row1_right}.Open"
         )
         vehicle.back_left_door_is_open = get_child_value(
             state, "Cabin.Door.Row2.Left.Open"
@@ -820,13 +858,13 @@ class ApiImplType1(ApiImpl):
         )
 
         vehicle.front_left_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Driver.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Driver.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock") is not None
             else None
         )
         vehicle.front_right_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Passenger.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Passenger.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock") is not None
             else None
         )
         vehicle.back_left_door_is_locked = (
@@ -850,13 +888,13 @@ class ApiImplType1(ApiImpl):
         vehicle.hood_is_open = get_child_value(state, "Body.Hood.Open")
         vehicle.front_left_window_is_open = window_is_open(
             state,
-            "Cabin.Window.Row1.Driver.Open",
-            "Cabin.Window.Row1.Driver.OpenLevel",
+            f"Cabin.Window.Row1.{row1_left}.Open",
+            f"Cabin.Window.Row1.{row1_left}.OpenLevel",
         )
         vehicle.front_right_window_is_open = window_is_open(
             state,
-            "Cabin.Window.Row1.Passenger.Open",
-            "Cabin.Window.Row1.Passenger.OpenLevel",
+            f"Cabin.Window.Row1.{row1_right}.Open",
+            f"Cabin.Window.Row1.{row1_right}.OpenLevel",
         )
         vehicle.back_left_window_is_open = window_is_open(
             state,
@@ -1972,15 +2010,32 @@ class ApiImplType1(ApiImpl):
                 options_map["wheelHeating"] = options.steering_wheel
             if options.side_rear_mirror_heating is not None:
                 options_map["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-            seat_cmds = {}
+            # False comes from the vehicle profile; None means unknown and
+            # the request keeps the pre-profile behavior.
+            sup = vehicle.supports
+            reachable = {
+                "drvSeatOptCmd": sup.remote_seat_heater_front_left,
+                "astSeatOptCmd": sup.remote_seat_heater_front_right,
+                "rlSeatOptCmd": sup.remote_seat_heater_rear_left,
+                "rrSeatOptCmd": sup.remote_seat_heater_rear_right,
+            }
+            seat_cmds: dict[str, Any] = {}
             for seat, level in (
                 ("drvSeatOptCmd", options.front_left_seat),
                 ("astSeatOptCmd", options.front_right_seat),
                 ("rlSeatOptCmd", options.rear_left_seat),
                 ("rrSeatOptCmd", options.rear_right_seat),
             ):
-                if level is not None:
-                    seat_cmds[seat] = level
+                if level is None:
+                    continue
+                # None means the profile was not read: keep sending the seat.
+                if reachable[seat] is False:
+                    _LOGGER.warning(
+                        f"{DOMAIN} - vehicle profile marks {seat} unreachable; "
+                        "climate starts without it"
+                    )
+                    continue
+                seat_cmds[seat] = level
             if seat_cmds:
                 options_map["seatHeaterVentCMD"] = seat_cmds
             _LOGGER.debug(f"{DOMAIN} - Start Climate Action Request: {payload}")

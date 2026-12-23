@@ -134,7 +134,9 @@ class KiaCciApiEU(MqttServiceHubMixin, GspaApiEU):
         not fetched: on Kia these endpoints currently fail server-side
         (confirmed live on a real EV6), so a cached-state update stays
         limited to stored-status plus the GSPA location stored-status
-        fallback for vehicles with no Location node.
+        fallback for vehicles with no Location node, plus the cached
+        GSPA server reads (software-version/OTA/valet, live on a PV5 in
+        #1320).
         """
         if not (token.access_token or token.exchangeable_token):
             raise APIError("No CCS token — cannot fetch GSPA stored-status")
@@ -142,6 +144,7 @@ class KiaCciApiEU(MqttServiceHubMixin, GspaApiEU):
         if not data:
             raise APIError("GSPA stored-status returned no data")
         self._apply_stored_status(token, vehicle, data)
+        self._update_vehicle_gspa_data(token, vehicle)
 
     # ------------------------------------------------------------------
     # Door control (Kia per-action endpoints)

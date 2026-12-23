@@ -13,6 +13,7 @@ from .const import (
     ENGINE_TYPES,
     FUEL_ECONOMY_UNITS,
     PRESSURE_UNITS,
+    SEAT_LOCATION,
     PressureUnit,
 )
 from .utils import float_or_none, get_float, get_safe_local_datetime
@@ -98,6 +99,13 @@ class VehicleSupports:
     ota_progress: bool | None = None
     # vehicle.ota.scheduleupdate protocol
     schedule_update: bool | None = None
+    # Per-seat remote reachability from the vehicle profile's
+    # seatHeaterVent block: 0 and 7 mean the seat cannot be reached
+    # through remote climate. None = profile block absent or unread.
+    remote_seat_heater_front_left: bool | None = None
+    remote_seat_heater_front_right: bool | None = None
+    remote_seat_heater_rear_left: bool | None = None
+    remote_seat_heater_rear_right: bool | None = None
 
 
 def _deprecated_supports_alias(alias: str, item: str) -> property:
@@ -205,6 +213,8 @@ class Vehicle:
     back_left_window_is_open: bool | None = None
     back_right_window_is_open: bool | None = None
     sunroof_is_open: bool | None = None
+
+    driver_seat_location: SEAT_LOCATION | None = None
 
     # Valet Status
     valet_mode_active: bool | None = None

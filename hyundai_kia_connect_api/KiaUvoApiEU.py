@@ -33,6 +33,7 @@ from .const import (
     CHARGE_PORT_ACTION,
     DOMAIN,
     ENGINE_TYPES,
+    EU_LEGACY_SPA_APPS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
 )
@@ -46,6 +47,7 @@ from .exceptions import (
     AuthenticationSigninError,
     ConsentRequiredError,
     DeviceIDError,
+    ServiceTemporaryUnavailable,
 )
 from .Token import Token
 from .utils import (
@@ -102,35 +104,19 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         self.brand: int = brand
 
         if BRANDS[self.brand] == BRAND_KIA:
-            self.BASE_DOMAIN: str = "prd.eu-ccapi.kia.com"
-            self.PORT: int = 8080
-            self.CCSP_SERVICE_ID: str = "fdc85c00-0a2f-4c64-bcb4-2cfb1500730a"
-            self.APP_ID: str = "a2b8469b-30a3-4361-8e13-6fceea8fbe74"
-            self.CFB = base64.b64decode(
-                "wLTVxwidmH8CfJYBWSnHD6E0huk0ozdiuygB4hLkM5XCgzAL1Dk5sE36d/bx5PFMbZs="
-            )
             self.LOGIN_FORM_HOST = "https://idpconnect-eu.kia.com"
-            self.PUSH_TYPE = "APNS"
         elif BRANDS[self.brand] == BRAND_HYUNDAI:
-            self.BASE_DOMAIN = "prd.eu-ccapi.hyundai.com"
-            self.PORT = 8080
-            self.CCSP_SERVICE_ID = "6d477c38-3ca4-4cf3-9557-2a1929a94654"
-            self.APP_ID = "014d2225-8495-4735-812d-2616334fd15d"
-            self.CFB = base64.b64decode(
-                "RFtoRq/vDXJmRndoZaZQyfOot7OrIqGVFj96iY2WL3yyH5Z/pUvlUhqmCxD2t+D65SQ="
-            )
             self.LOGIN_FORM_HOST = "https://idpconnect-eu.hyundai.com"
-            self.PUSH_TYPE = "GCM"
         elif BRANDS[self.brand] == BRAND_GENESIS:
-            self.BASE_DOMAIN = "prd-eu-ccapi.genesis.com"
-            self.PORT = 443
-            self.CCSP_SERVICE_ID = "3020afa2-30ff-412a-aa51-d28fbe901e10"
-            self.APP_ID = "f11f2b86-e0e7-4851-90df-5600b01d8b70"
-            self.CFB = base64.b64decode(
-                "RFtoRq/vDXJmRndoZaZQyYo3/qFLtVReW8P7utRPcc0ZxOzOELm9mexvviBk/qqIp4A="
-            )
             self.LOGIN_FORM_HOST = "https://idpconnect-eu.genesis.com"
-            self.PUSH_TYPE = "GCM"
+        (
+            self.CCSP_SERVICE_ID,
+            self.APP_ID,
+            self.CFB,
+            self.PUSH_TYPE,
+            self.BASE_DOMAIN,
+            self.PORT,
+        ) = EU_LEGACY_SPA_APPS[BRANDS[self.brand]]
 
         self.BASE_URL: str = self.BASE_DOMAIN + ":" + str(self.PORT)
         self.USER_API_URL: str = "https://" + self.BASE_URL + "/api/v1/user/"
@@ -263,6 +249,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             f"&redirect_uri={redirect_uri}&lang=en&state=ccsp&country=de"
         )
         auth_resp = s.get(auth_url, allow_redirects=True)
+        self._raise_for_server_error(auth_resp, "IDPConnect authorize")
         if "abusing" in auth_resp.text.lower() or "/error?status=400" in auth_resp.url:
             raise AuthenticationBlockedError(
                 "IDPConnect authorize was blocked by the WAF ('abusing request'). "
@@ -271,6 +258,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
 
         # Step 2: RSA public key
         resp = s.get(f"{host}/auth/api/v1/accounts/certs")
+        self._raise_for_server_error(resp, "RSA certs")
         if resp.status_code != 200:
             raise AuthenticationCertificateError(
                 f"API error: failed to fetch RSA certs: HTTP {resp.status_code}. "
@@ -303,6 +291,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             },
             allow_redirects=False,
         )
+        self._raise_for_server_error(resp, "Signin")
         if resp.status_code != 302:
             raise AuthenticationSigninError(
                 f"Signin failed: HTTP {resp.status_code} — {resp.text[:300]}. "
@@ -378,13 +367,16 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         """Refresh access token using the stored CCI token set.
 
         POST /auth/v2/token-refresh with the full token set, then re-exchange
-        the CCS token. Falls back to full login if the refresh fails.
+        the CCS token. Falls back to full login if the refresh fails,
+        except on a server error (5xx), which is raised.
         """
         if getattr(token, "cci_access_token", None) or getattr(
             token, "non_ccs_token", None
         ):
             try:
                 return self._refresh_cci_token(token)
+            except ServiceTemporaryUnavailable:
+                raise
             except Exception as ex:
                 _LOGGER.warning(
                     f"CCI token refresh failed ({ex}), falling back to full login"
@@ -439,6 +431,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
                 json=body,
                 timeout=(5, 30),
             )
+        self._raise_for_server_error(resp, "CCI token refresh")
         if resp.status_code != 200:
             raise AuthenticationError(
                 f"CCI token refresh failed: HTTP {resp.status_code} — {resp.text[:200]}"

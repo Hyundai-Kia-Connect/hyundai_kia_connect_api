@@ -28,6 +28,7 @@ from hyundai_kia_connect_api.GspaApiEU import GspaApiEU, _parse_valet_mode
 from hyundai_kia_connect_api.HyundaiCciApiEU import HyundaiCciApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
+from hyundai_kia_connect_api.VehicleManager import VehicleManager
 
 # ── Helpers ─────────────────────────────────────────────────────
 
@@ -74,7 +75,7 @@ def _cci_session(certs_resp: MagicMock, signin_resp: MagicMock) -> MagicMock:
     WAF-detection check in _login_with_password does not trigger.
     """
     authorize_resp = MagicMock(
-        text="", url="https://idpconnect-eu.hyundai.com/authorize"
+        status_code=200, text="", url="https://idpconnect-eu.hyundai.com/authorize"
     )
     session = MagicMock()
     session.get.side_effect = [authorize_resp, certs_resp]
@@ -99,7 +100,7 @@ def test_login_with_password_certs_endpoint_fails():
         stack.enter_context(
             patch(
                 "hyundai_kia_connect_api.GspaApiEU.ApiImplSession",
-                return_value=_cci_session(MagicMock(status_code=500), MagicMock()),
+                return_value=_cci_session(MagicMock(status_code=404), MagicMock()),
             )
         )
         for p in _mock_crypto():
@@ -211,6 +212,7 @@ def test_login_with_password_waf_block_detected():
     """Authorize returns the WAF block page -> AuthenticationError with #1273 ref."""
     api = _make_hyundai_api()
     authorize_resp = MagicMock(
+        status_code=200,
         text="It was classified as an abusing request and blocked",
         url="https://idpconnect-eu.hyundai.com/error?status=400",
     )
@@ -606,6 +608,35 @@ def test_test_token_returns_false_on_non_200():
         assert api.test_token(token) is False
 
 
+@pytest.mark.parametrize("seconds_left", [5, 11, 30, 120])
+def test_ccs_guard_accepts_every_token_check_and_refresh_leaves(seconds_left):
+    """Whatever check_and_refresh_token() keeps or rotates, the GSPA request
+    guard must accept it, so a command cannot fail with "CCS token expired"."""
+    api = _make_hyundai_api()
+    manager = VehicleManager(
+        region=1,
+        brand=2,
+        username="u",
+        password="p",
+        pin="1234",
+        geocode_api_enable=False,
+    )
+    manager.api = api
+    manager.token = _make_token(
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(seconds=seconds_left)
+    )
+    fresh = _make_token(valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1))
+    with (
+        patch.object(api, "refresh_access_token", return_value=fresh),
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            return_value=MagicMock(status_code=200),
+        ),
+    ):
+        manager.check_and_refresh_token()
+    api._validate_ccs_token(manager.token)
+
+
 # ── get_vehicles() CCI parsing ────────────────────────
 
 
@@ -877,10 +908,15 @@ def test_update_vehicle_gspa_data_reads_live_software_key():
     token = _make_token()
     vehicle = Vehicle(id="test-id")
     vehicle.id = "car-123"
-    with patch.object(
-        api,
-        "get_software_version",
-        return_value={"currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312"},
+    with (
+        patch.object(
+            api,
+            "get_software_version",
+            return_value={"currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312"},
+        ),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
     assert vehicle.software_version == "SV1.EUR.ccNC.001.002.260312"
@@ -891,13 +927,18 @@ def test_update_vehicle_gspa_data_reads_map_version():
     token = _make_token()
     vehicle = Vehicle(id="test-id")
     vehicle.id = "car-123"
-    with patch.object(
-        api,
-        "get_software_version",
-        return_value={
-            "currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312",
-            "currentMapVersion": "EUR.18.47.47.400.941.0",
-        },
+    with (
+        patch.object(
+            api,
+            "get_software_version",
+            return_value={
+                "currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312",
+                "currentMapVersion": "EUR.18.47.47.400.941.0",
+            },
+        ),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
     assert vehicle.map_version == "EUR.18.47.47.400.941.0"

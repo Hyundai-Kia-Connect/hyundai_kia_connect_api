@@ -50,17 +50,32 @@ from .exceptions import (
     AuthenticationInvalidCredentialsError,
     AuthenticationTokenExpiredError,
     InvalidAPIResponseError,
+    RequestTimeoutError,
+    SafetyAcknowledgmentError,
     UnsupportedControlError,
+)
+from .svm import (
+    SVMDetails,
+    _parse_bool,
+    _parse_door_open,
+    _parse_float_list,
+    _parse_image_sizes,
+    parse_svm_timestamp,
+    redact_svm_metadata,
+    svm_is_fresh,
 )
 from .Token import Token
 from .utils import (
     detect_timezone_for_date,
+    float_or_none,
     get_child_value,
     get_hex_temp_into_index,
     get_index_into_hex_temp,
+    int_or_none,
     normalize_battery_soc,
     offset_from_tz,
     parse_datetime,
+    raise_for_http_status,
 )
 from .Vehicle import DailyDrivingStats, Vehicle
 
@@ -97,6 +112,92 @@ def _reservation_time_body(value: dt.time) -> dict[str, Any]:
         "time": value.strftime("%I%M"),
         "timeSection": 1 if value >= dt.time(12, 0) else 0,
     }
+
+
+def _parse_svm_location(location: dict[str, Any]) -> SVMDetails | None:
+    """Parse one ``result.svmLocations`` entry; None when it carries no image.
+
+    rfc/lastmcrsvm returns the captures the server stores for the vehicle:
+    ``svmImage`` (base64 JPEG panorama), ``utcTime`` and the ``imageSize``
+    array (panorama followed by each camera segment's width). The other
+    metadata blocks (coord, doorOpen, ...) are parsed when present and left
+    None when the CA backend does not send them.
+    """
+    image_b64 = location.get("svmImage")
+    if not isinstance(image_b64, str) or not image_b64:
+        return None
+    try:
+        image_bytes = base64.b64decode(image_b64)
+    except (ValueError, TypeError):
+        return None
+    if not image_bytes:
+        return None
+
+    captured_at_raw = location.get("utcTime")
+    image_size, image_sizes = _parse_image_sizes(location.get("imageSize"))
+
+    return SVMDetails(
+        image_bytes=image_bytes,
+        captured_at=parse_svm_timestamp(captured_at_raw),
+        captured_at_raw=None if captured_at_raw is None else str(captured_at_raw),
+        latitude=float_or_none(get_child_value(location, "coord.lat")),
+        longitude=float_or_none(get_child_value(location, "coord.lon")),
+        heading=int_or_none(get_child_value(location, "head")),
+        speed=(
+            float_or_none(get_child_value(location, "speed.value")),
+            get_child_value(location, "speed.unit"),
+        ),
+        door_open=_parse_door_open(location.get("doorOpen")),
+        trunk_open=_parse_bool(location.get("trunkOpen")),
+        image_size=image_size,
+        image_sizes=image_sizes,
+        valid_angle_of_view=_parse_float_list(location.get("validAngleofView")),
+        # Keep the full entry for advanced consumers, with the base64 image
+        # redacted so the bytes are not held twice; coordinates are preserved
+        # (the typed fields above already carry them).
+        raw_metadata=redact_svm_metadata(location, gps=False),
+    )
+
+
+def _profile_has_feature(profile: dict[str, Any], feature_name: str) -> bool:
+    """True when the profile's feature list (featuresModel) names the feature."""
+    categories = get_child_value(profile, "featuresModel.features") or []
+    for category in categories:
+        if not isinstance(category, dict):
+            continue
+        for feature in category.get("features") or []:
+            if isinstance(feature, dict) and feature.get("featureName") == feature_name:
+                return True
+    return False
+
+
+def parse_svm_response(response: dict[str, Any]) -> SVMDetails:
+    """Parse a rfc/lastmcrsvm response into SVMDetails for the newest capture.
+
+    The server lists captures newest first; the newest entry that parses a
+    timestamp wins, and when no entry carries one the server order decides.
+    Entries without a decodable image are skipped.
+
+    Raises:
+        APIError: when the response holds no capture with an image.
+    """
+    locations = get_child_value(response, "result.svmLocations") or []
+    parsed = [
+        details
+        for location in locations
+        if isinstance(location, dict)
+        and (details := _parse_svm_location(location)) is not None
+    ]
+    if not parsed:
+        raise APIError("No SVM captures available for this vehicle")
+
+    newest = parsed[0]
+    for details in parsed[1:]:
+        if details.captured_at is not None and (
+            newest.captured_at is None or details.captured_at > newest.captured_at
+        ):
+            newest = details
+    return newest
 
 
 def create_session_ticket_context() -> ssl.SSLContext:
@@ -250,6 +351,7 @@ _CA_APP_HEADERS: dict[str, str | None] = {
     "Accept-Encoding": "gzip, deflate",
     "Content-Type": "application/json;charset=UTF-8",
     "from": "SPA",
+    "brand": "H",
     "offset": "-5",
     "language": "0",
     "client_id": "HATAHSPACA0232141ED9722C67715A0B",
@@ -291,6 +393,9 @@ class KiaUvoApiCA(ApiImpl):
     temperature_range_c_old = tuple(x * 0.5 for x in range(32, 64))
     temperature_range_c_new = tuple(x * 0.5 for x in range(28, 64))
     temperature_range_model_year = 2020
+    _SVM_POLL_INTERVAL_SECONDS = 15
+    _SVM_POLL_TIMEOUT_SECONDS = 120
+    _SVM_INITIAL_WAIT_SECONDS = 15
 
     def __init__(self, region: int, brand: int, language: str) -> None:
         self.LANGUAGE: str = language
@@ -1281,7 +1386,7 @@ class KiaUvoApiCA(ApiImpl):
         if BRANDS[self.brand] != BRAND_HYUNDAI:
             headers["Referer"] = f"https://{self.BASE_URL}/remote/"
         try:
-            headers["pAuth"] = self._get_pin_token(token, vehicle)
+            headers["pAuth"] = self._get_pin_token(token)
             response = self.sessions.post(url, headers=headers, json={"pin": token.pin})
             response = response.json()
             _LOGGER.debug(f"{DOMAIN} - Get Vehicle Location {response}")
@@ -1292,11 +1397,12 @@ class KiaUvoApiCA(ApiImpl):
             _LOGGER.warning(f"{DOMAIN} - Get vehicle location failed")
             return None
 
-    def _get_pin_token(self, token: Token, vehicle: Vehicle) -> str:
+    def _get_pin_token(self, token: Token) -> str:
         url = self.API_URL + "vrfypin"
+        # App shape (myHyundai CA getOnlyAccessTokenHeader, Genesis CA c.f):
+        # accessToken only, no vehicleId.
         headers = self.API_HEADERS.copy()
         headers["accessToken"] = token.access_token
-        headers["vehicleId"] = vehicle.id
         response = self.sessions.post(url, headers=headers, json={"pin": token.pin})
         response_json = response.json()
         self._check_response_for_errors(response_json)
@@ -1315,7 +1421,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         response = self.sessions.post(
             url, headers=headers, data=json.dumps({"pin": token.pin})
@@ -1337,7 +1443,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         if options.climate is None:
             options.climate = True
@@ -1429,7 +1535,7 @@ class KiaUvoApiCA(ApiImpl):
         )
         if retry:
             payload["hvacInfo"] = payload.pop("remoteControl")
-            headers["pAuth"] = self._get_pin_token(token, vehicle)
+            headers["pAuth"] = self._get_pin_token(token)
             response_headers, response = self._post_start_climate(url, headers, payload)
         self._check_response_for_errors(response)
         if retry:
@@ -1455,7 +1561,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         response = self.sessions.post(
             url, headers=headers, data=json.dumps({"pin": token.pin})
@@ -1484,7 +1590,7 @@ class KiaUvoApiCA(ApiImpl):
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
         headers["transactionId"] = action_id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
         response = self.sessions.post(url, headers=headers)
         response = response.json()
 
@@ -1527,7 +1633,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
         data = {"pin": token.pin}
         _LOGGER.debug(
             f"{DOMAIN} - Planned start_charge payload {self._mask_sensitive_data(data)}"
@@ -1545,7 +1651,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         response = self.sessions.post(
             url, headers=headers, data=json.dumps({"pin": token.pin})
@@ -1596,7 +1702,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS.copy()
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
         # setsoc expects the SPA channel plus portal extras on kiaconnect (Hyundai-Kia-Connect/kia_uvo#957)
         headers["from"] = "SPA"
         if BRANDS[self.brand] != BRAND_HYUNDAI:
@@ -1673,7 +1779,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS.copy()
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
         payload = {
             "reservFlag": 1 if options.charging_enabled else 0,
             "offpeakPowerFlag": 1 if options.off_peak_charge_only_enabled else 2,
@@ -1689,6 +1795,130 @@ class KiaUvoApiCA(ApiImpl):
         _LOGGER.debug(f"{DOMAIN} - Received reschargeset response {response_json}")
         self._check_response_for_errors(response_json)
         return response.headers["transactionId"]
+
+    def _vehicle_headers(self, token: Token, vehicle: Vehicle) -> dict[str, str | None]:
+        """Headers for the vehicle-scoped calls: access token + vehicle id."""
+        headers = self.API_HEADERS.copy()
+        headers["accessToken"] = token.access_token
+        headers["vehicleId"] = vehicle.id
+        return headers
+
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        """Read the CA vehicle profile (sltvhcl) and update the vehicle.
+
+        sltvhcl is the CA per-vehicle profile rather than an SVM endpoint:
+        it carries featuresModel (ParkingSvm, Fod, ...), the per-seat
+        heat/vent options, hvacTempType, strgWhlHeatingOption and
+        photoUrl/trim. Only the SVM capability is mapped so far — further
+        values belong in _update_vehicle_profile_properties, so the fetch
+        stays the same.
+        """
+        url = self.API_URL + "sltvhcl"
+        response = self.sessions.post(
+            url, headers=self._vehicle_headers(token, vehicle)
+        )
+        raise_for_http_status(response, "vehicle profile")
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        self._update_vehicle_profile_properties(
+            vehicle, response_json.get("result") or {}
+        )
+
+    def _update_vehicle_profile_properties(
+        self, vehicle: Vehicle, profile: dict[str, Any]
+    ) -> None:
+        # The flag the app gates its Surround View menu on. Reading the
+        # profile is what makes this per-vehicle rather than per-region.
+        vehicle.supports.svm = _profile_has_feature(profile, "ParkingSvm")
+
+    def get_svm_details(self, token: Token, vehicle: Vehicle) -> SVMDetails:
+        """Return the latest stored SVM capture and its metadata.
+
+        POST rfc/lastmcrsvm lists the captures the server holds for the
+        vehicle; the newest one is parsed into SVMDetails. This is a cached
+        read — the car is not contacted and does not wake.
+        """
+        url = self.API_URL + "rfc/lastmcrsvm"
+        response = self.sessions.post(
+            url, headers=self._vehicle_headers(token, vehicle)
+        )
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        _LOGGER.debug(
+            f"{DOMAIN} - get_svm_details response: {redact_svm_metadata(response_json)}"
+        )
+        return parse_svm_response(response_json)
+
+    def request_svm_capture(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        acknowledged_warning: bool = False,
+    ) -> SVMDetails:
+        """Trigger a fresh SVM capture and return the resulting image.
+
+        The official app verifies the PIN (vrfypin) and then POSTs
+        rfc/fndmcrsvm with only the access token and the vehicle id; the
+        server wakes the car, takes the capture and stores it, and the new
+        image is read back through get_svm_details.
+
+        Raises:
+            SafetyAcknowledgmentError: acknowledged_warning is False.
+            APIError: the server refused the request. A capture that is
+                already pending carries its own error code, which is not
+                mapped to DuplicateRequestError yet.
+            RequestTimeoutError: no new capture appeared within the timeout.
+        """
+        if not acknowledged_warning:
+            raise SafetyAcknowledgmentError(
+                "request_svm_capture requires acknowledged_warning=True"
+            )
+
+        # Freshness baseline; a car with no stored capture yet has none, and
+        # then any capture the poll returns counts as new.
+        baseline_time: dt.datetime | None = None
+        baseline_raw: str | None = None
+        try:
+            baseline = self.get_svm_details(token, vehicle)
+        except APIError:
+            _LOGGER.debug(f"{DOMAIN} - No baseline SVM capture available")
+        else:
+            baseline_time = baseline.captured_at
+            baseline_raw = baseline.captured_at_raw
+
+        # The app verifies the PIN before asking for a capture; the request
+        # itself carries only the access token and the vehicle id.
+        self._get_pin_token(token)
+        url = self.API_URL + "rfc/fndmcrsvm"
+        response = self.sessions.post(
+            url, headers=self._vehicle_headers(token, vehicle)
+        )
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        _LOGGER.debug(
+            f"{DOMAIN} - request_svm_capture transaction: "
+            f"{response.headers.get('transactionId')}"
+        )
+
+        time.sleep(self._SVM_INITIAL_WAIT_SECONDS)
+        elapsed = self._SVM_INITIAL_WAIT_SECONDS
+        while elapsed < self._SVM_POLL_TIMEOUT_SECONDS:
+            try:
+                details = self.get_svm_details(token, vehicle)
+            except APIError:
+                details = None
+            if details is not None and (
+                (baseline_time is None and baseline_raw is None)
+                or svm_is_fresh(details, baseline_time, baseline_raw)
+            ):
+                return details
+            time.sleep(self._SVM_POLL_INTERVAL_SECONDS)
+            elapsed += self._SVM_POLL_INTERVAL_SECONDS
+
+        raise RequestTimeoutError(
+            "SVM capture did not produce a new image within "
+            f"{self._SVM_POLL_TIMEOUT_SECONDS} seconds"
+        )
 
     def _mask_sensitive_data(self, data: dict[str, Any]) -> dict[str, Any]:
         """Create a copy of data with sensitive fields masked for logging."""

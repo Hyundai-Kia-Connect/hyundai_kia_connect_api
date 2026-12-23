@@ -474,7 +474,7 @@ class HyundaiBlueLinkApiBR(ApiImplType1):
         payload = {"pin": token.pin, "deviceId": device_id}
 
         response = self.session.put(url, json=payload, headers=headers)
-        response.raise_for_status()
+        self._raise_auth_error(response, "PIN verification")
         data = response.json()
 
         if data.get("controlToken") is None:

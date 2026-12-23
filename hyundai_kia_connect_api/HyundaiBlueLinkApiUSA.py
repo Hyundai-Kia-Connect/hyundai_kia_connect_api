@@ -46,6 +46,7 @@ from .svm import (
     _parse_float_list,
     _parse_image_sizes,
     redact_svm_metadata,
+    svm_is_fresh,
 )
 from .Token import Token
 from .utils import (
@@ -984,7 +985,9 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
                         summary.distance, trip.distance
                     )
                     summary.avg_speed += trip.avg_speed
-                    summary.max_speed = max(trip.max_speed, summary.max_speed)
+                    summary.max_speed = max(
+                        cast(int, trip.max_speed), cast(int, summary.max_speed)
+                    )
 
                 summary.avg_speed = round(
                     cast(float, summary.avg_speed) / month_trip_info_count, 1
@@ -1060,7 +1063,9 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
                         summary.distance, trip.distance
                     )
                     summary.avg_speed += trip.avg_speed
-                    summary.max_speed = max(trip.max_speed, summary.max_speed)
+                    summary.max_speed = max(
+                        cast(int, trip.max_speed), cast(int, summary.max_speed)
+                    )
 
                 summary.avg_speed = round(
                     cast(float, summary.avg_speed) / day_trip_info_count, 1
@@ -1243,12 +1248,7 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
         baseline_raw: str | None,
     ) -> bool:
         """Return True if `details` is newer than the baseline capture."""
-        if details.captured_at is not None and baseline_time is not None:
-            return details.captured_at > baseline_time
-        if details.captured_at_raw is not None and baseline_raw is not None:
-            return details.captured_at_raw != baseline_raw
-        # Without any timestamp we cannot determine freshness.
-        return False
+        return svm_is_fresh(details, baseline_time, baseline_raw)
 
     def get_vehicles(self, token: Token) -> list[Vehicle]:
         response = self._get_enrollment_details(token, force_refresh=True)

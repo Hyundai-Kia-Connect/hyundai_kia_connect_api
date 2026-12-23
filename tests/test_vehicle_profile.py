@@ -1,0 +1,151 @@
+from typing import Any
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from hyundai_kia_connect_api.const import SEAT_LOCATION
+from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
+from hyundai_kia_connect_api.KiaUvoApiAU import KiaUvoApiAU
+from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
+from hyundai_kia_connect_api.Token import Token
+from hyundai_kia_connect_api.Vehicle import Vehicle
+from hyundai_kia_connect_api.VehicleManager import VehicleManager
+from tests.fixture_helpers import load_fixture
+
+
+def _token() -> Token:
+    return Token(
+        username="user",
+        password="password",
+        pin="1234",
+        access_token="Bearer access",
+        refresh_token="refresh",
+        device_id="0123456789abcdef0123456789abcdef",
+    )
+
+
+def test_initialize_vehicles_reads_profile_per_vehicle() -> None:
+    manager = VehicleManager(
+        region=1, brand=1, username="user", password="password", pin=""
+    )
+    manager.token = _token()
+    vehicles = [Vehicle(id="VEHICLE-1"), Vehicle(id="VEHICLE-2")]
+    with (
+        patch.object(manager.api, "get_vehicles", return_value=vehicles),
+        patch.object(manager.api, "update_vehicle_profile") as update,
+    ):
+        manager.initialize_vehicles()
+    assert [c.args[1] for c in update.call_args_list] == vehicles
+
+
+def test_profile_read_failure_does_not_break_setup() -> None:
+    manager = VehicleManager(
+        region=1, brand=1, username="user", password="password", pin=""
+    )
+    manager.token = _token()
+    vehicle = Vehicle(id="VEHICLE-1")
+    with (
+        patch.object(manager.api, "get_vehicles", return_value=[vehicle]),
+        patch.object(
+            manager.api, "update_vehicle_profile", side_effect=RuntimeError("boom")
+        ),
+    ):
+        manager.initialize_vehicles()
+    assert manager.vehicles == {vehicle.id: vehicle}
+
+
+def _eu_read(body: dict[str, Any]) -> tuple[Vehicle, MagicMock]:
+    impl = KiaUvoApiEU(1, 1, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=0)
+    with patch.object(impl, "session") as session:
+        session.get.return_value = MagicMock(status_code=200, json=lambda: body)
+        impl.update_vehicle_profile(_token(), vehicle)
+    return vehicle, session
+
+
+def test_eu_profile_driver_seat_location() -> None:
+    vehicle, session = _eu_read(
+        load_fixture("updates/responses/eu_kia_eniro_2021_profile.json")
+    )
+    assert session.get.call_args.args[0].endswith(
+        "/api/v1/spa/vehicles/VEHICLE-1/profile"
+    )
+    assert vehicle.driver_seat_location is SEAT_LOCATION.LEFT
+
+
+def test_eu_profile_seat_heaters_all_unreachable() -> None:
+    # The e-Niro capture carries seatHeaterVent 0 for every seat, so no
+    # seat can be reached by remote climate.
+    vehicle, _ = _eu_read(
+        load_fixture("updates/responses/eu_kia_eniro_2021_profile.json")
+    )
+    assert vehicle.supports.remote_seat_heater_front_left is False
+    assert vehicle.supports.remote_seat_heater_front_right is False
+    assert vehicle.supports.remote_seat_heater_rear_left is False
+    assert vehicle.supports.remote_seat_heater_rear_right is False
+
+
+def test_eu_profile_seat_heaters_supported_levels() -> None:
+    # Gate edges no capture contains: string values coerce, 7 stays
+    # unreachable.
+    impl = KiaUvoApiEU(1, 2, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=0)
+    body = {
+        "retCode": "S",
+        "resCode": "0000",
+        "resMsg": {
+            "vinInfo": [
+                {
+                    "option": {
+                        "seatHeaterVent": {
+                            "flSeatHeat": 6,
+                            "frSeatHeat": "6",
+                            "rlSeatHeat": 2,
+                            "rrSeatHeat": 7,
+                        }
+                    }
+                }
+            ]
+        },
+    }
+    with patch.object(impl, "session") as session:
+        session.get.return_value = MagicMock(status_code=200, json=lambda: body)
+        impl.update_vehicle_profile(_token(), vehicle)
+    assert vehicle.supports.remote_seat_heater_front_left is True
+    assert vehicle.supports.remote_seat_heater_front_right is True
+    assert vehicle.supports.remote_seat_heater_rear_left is True
+    assert vehicle.supports.remote_seat_heater_rear_right is False
+
+
+def test_eu_profile_unknown_driver_seat_location() -> None:
+    body = {
+        "retCode": "S",
+        "resCode": "0000",
+        "resMsg": {"vinInfo": [{"option": {"drvSeatLoc": "X"}}]},
+    }
+    vehicle, _ = _eu_read(body)
+    assert vehicle.driver_seat_location is None
+
+
+def test_eu_profile_http_error_raises_typed_exception() -> None:
+    impl = KiaUvoApiEU(1, 1, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=0)
+    response = MagicMock(status_code=502, text="<html>Bad Gateway</html>")
+    with (
+        patch.object(impl, "session") as session,
+        pytest.raises(ServiceTemporaryUnavailable),
+    ):
+        session.get.return_value = response
+        impl.update_vehicle_profile(_token(), vehicle)
+    response.json.assert_not_called()
+    assert vehicle.driver_seat_location is None
+
+
+def test_au_profile_uses_vehicle_headers_without_ccs2_support() -> None:
+    impl = KiaUvoApiAU(5, 2, "en")
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=1)
+    body = load_fixture("updates/responses/eu_kia_eniro_2021_profile.json")
+    with patch.object(impl, "session") as session:
+        session.get.return_value = MagicMock(status_code=200, json=lambda: body)
+        impl.update_vehicle_profile(_token(), vehicle)
+    assert session.get.call_args.kwargs["headers"]["Ccuccs2protocolsupport"] == "0"
