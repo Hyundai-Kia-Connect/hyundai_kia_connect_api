@@ -595,10 +595,6 @@
         "GET /gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns": {
             "status": 503,
             "body": null
-        },
-        "GET /gspa/v1/vehicles/VEHICLE-1/profile": {
-            "status": 503,
-            "body": null
         }
     }
 }

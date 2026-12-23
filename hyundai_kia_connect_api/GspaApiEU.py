@@ -1753,11 +1753,6 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 vehicle._valet_failed = True
                 _LOGGER.debug(f"{DOMAIN} - GSPA valet_status update failed")
 
-        try:
-            self._update_capabilities_from_carinfo(token, vehicle)
-        except Exception:
-            _LOGGER.debug(f"{DOMAIN} - GSPA carinfo supports update failed")
-
     # ------------------------------------------------------------------
     # CCS2 property parser (shared by Hyundai and Kia CCI)
     # ------------------------------------------------------------------
@@ -3520,9 +3515,8 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             _LOGGER.debug(f"{DOMAIN} - GSPA ota-updates GET failed")
             return None
 
-    def _raise_if_capabilities_say_no(
-        self, vehicle: Vehicle, item: str, label: str
-    ) -> None:
+    @staticmethod
+    def _raise_if_capabilities_say_no(vehicle: Vehicle, item: str, label: str) -> None:
         """Skip the request when the carinfo block reports the feature off.
 
         Only an explicit False raises; unknown (None) and True proceed.
@@ -3532,7 +3526,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 f"Vehicle capability reports {label} unsupported"
             )
 
-    def get_carinfo(self, token: Token, vehicle: Vehicle) -> dict[str, Any] | None:
+    def _get_carinfo(self, token: Token, vehicle: Vehicle) -> dict[str, Any] | None:
         """GET /gspa/v1/vehicles/{carId}/profile — GSPA carinfo payload."""
         self._validate_ccs_token(token)
         try:
@@ -3565,17 +3559,22 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         }
     )
 
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        """Derive vehicle.supports from the CCI carinfo profile read.
+
+        GET /gspa/v1/vehicles/{carId}/profile is the app's profile
+        payload; VehicleManager.initialize_vehicles calls this ApiImpl
+        hook once per vehicle.
+        """
+        self._update_capabilities_from_carinfo(token, vehicle)
+
     def _update_capabilities_from_carinfo(self, token: Token, vehicle: Vehicle) -> None:
         """Derive vehicle.supports from the carinfo profile.
 
-        One read per cycle; force refresh re-reads it. The derived values
-        only refine items left unknown (None) by the per-brand stamps;
-        block values do not clobber brand-level statements.
+        The derived values only refine items left unknown (None) by the
+        per-brand stamps; block values do not clobber brand-level statements.
         """
-        if vehicle._carinfo_checked:
-            return
-        vehicle._carinfo_checked = True  # set before call — force refresh resets
-        data = self.get_carinfo(token, vehicle)
+        data = self._get_carinfo(token, vehicle)
         if not isinstance(data, dict):
             return
         vin_info = data.get("vinInfo")

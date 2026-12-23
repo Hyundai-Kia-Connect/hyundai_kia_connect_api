@@ -2,6 +2,7 @@
 _get_stamp(), and _fetch_user_id()."""
 
 import datetime as dt
+import json
 import logging
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -29,6 +30,7 @@ from hyundai_kia_connect_api.HyundaiCciApiEU import HyundaiCciApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
 from hyundai_kia_connect_api.VehicleManager import VehicleManager
+from tests.fixture_helpers import FIXTURES_DIR
 
 # ── Helpers ─────────────────────────────────────────────────────
 
@@ -894,7 +896,6 @@ def test_update_vehicle_gspa_data_populates_sw_ota():
             return_value={"otaUpdateList": [{"id": "x"}]},
         ),
         patch.object(api, "get_breakdowns", return_value=None),
-        patch.object(api, "get_carinfo", return_value=None),
         patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
@@ -956,7 +957,6 @@ def test_update_vehicle_gspa_data_failure_sets_unknown():
         patch.object(api, "get_software_version", side_effect=APIError("boom")),
         patch.object(api, "get_ota_updates", side_effect=APIError("boom")),
         patch.object(api, "get_breakdowns", return_value=None),
-        patch.object(api, "get_carinfo", return_value=None),
         patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
@@ -1047,7 +1047,6 @@ def test_update_vehicle_gspa_data_populates_valet_mode():
         patch.object(api, "get_software_version", return_value=None),
         patch.object(api, "get_ota_updates", return_value=None),
         patch.object(api, "get_breakdowns", return_value=None),
-        patch.object(api, "get_carinfo", return_value=None),
         patch.object(api, "_get_valet_status", return_value={"valetMode": 0}),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
@@ -1083,7 +1082,6 @@ def test_update_vehicle_gspa_data_valet_failure_circuits():
         patch.object(api, "get_software_version", return_value=None),
         patch.object(api, "get_ota_updates", return_value=None),
         patch.object(api, "get_breakdowns", return_value=None),
-        patch.object(api, "get_carinfo", return_value=None),
         patch.object(api, "_get_valet_status", side_effect=APIError("boom")),
     ):
         api._update_vehicle_gspa_data(token, vehicle)
@@ -1094,7 +1092,6 @@ def test_update_vehicle_gspa_data_valet_failure_circuits():
         patch.object(api, "get_software_version", return_value=None),
         patch.object(api, "get_ota_updates", return_value=None),
         patch.object(api, "get_breakdowns", return_value=None),
-        patch.object(api, "get_carinfo", return_value=None),
         patch.object(api, "_get_valet_status") as queued,
     ):
         api._update_vehicle_gspa_data(token, vehicle)
@@ -1216,3 +1213,62 @@ def test_driving_history_malformed_day_is_skipped():
 
     assert len(vehicle.daily_stats) == 1
     assert vehicle.daily_stats[0].date.day == 8
+
+
+def test_update_vehicle_profile_derives_supports_from_carinfo():
+    """The carinfo profile read rides the ApiImpl.update_vehicle_profile hook.
+
+    VehicleManager.initialize_vehicles invokes the hook once per vehicle;
+    this pins both live captures end to end (the cached-update snapshot
+    harness no longer reads the profile).
+    """
+    api = _make_hyundai_api()
+    expected = {
+        "lamp_off": True,
+        "climate_start": False,
+        "climate_stop": False,
+        "engine_start": False,
+        "engine_stop": False,
+        "engine_climate_start": False,
+        "engine_climate_stop": False,
+        "charge_start": False,
+        "charge_stop": False,
+        "charge_port_open": False,
+        "charge_port_close": False,
+        "hazard": False,
+        "horn_light": False,
+        "frunk_open": False,
+        "battery_conditioning": False,
+        "door_lock": None,
+        "door_unlock": None,
+    }
+    for name in ("tucson", "santa_fe"):
+        vehicle = Vehicle(id="car-123")
+        fixture = json.loads(
+            (
+                FIXTURES_DIR
+                / "updates"
+                / "responses"
+                / f"eu_hyundai_gspa_carinfo_profile{'_tucson' if name == 'tucson' else ''}.json"
+            ).read_text(encoding="utf-8")
+        )
+        with patch.object(api, "_gspa_get", return_value=fixture["data"]):
+            api.update_vehicle_profile(_make_token(), vehicle)
+        for item, value in expected.items():
+            assert getattr(vehicle.supports, item, "__missing__") == value, name
+
+
+def test_cached_gspa_data_does_not_read_carinfo():
+    """The capability read lives on the profile hook; the cached-update
+    path no longer reads the carinfo profile."""
+    api = _make_hyundai_api()
+    vehicle = Vehicle(id="car-123")
+    with (
+        patch.object(api, "get_software_version", return_value=None),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value=None),
+        patch.object(api, "_update_capabilities_from_carinfo") as carinfo,
+    ):
+        api._update_vehicle_gspa_data(_make_token(), vehicle)
+    carinfo.assert_not_called()
