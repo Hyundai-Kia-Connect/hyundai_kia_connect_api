@@ -35,9 +35,6 @@ signatures, `Vehicle` attributes) can break kia_uvo.
 - **Don't bump versions or edit `HISTORY.rst`.** The release workflow does
   both.
 - Contributors outside the org may have at most 4 open PRs at a time.
-- **Check for overlap first.** Before reporting "a new bug plus a fix", search
-  your own open PRs and issues for the same endpoint or symptom. Supporting an
-  existing PR beats writing a parallel one.
 - **Back root-cause claims with a log.** Don't write "same bug as #X" or
   "caused by Y" in a comment unless a capture proves it. If you don't have
   one, say so and get it first.
