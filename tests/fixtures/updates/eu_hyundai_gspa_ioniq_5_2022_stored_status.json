@@ -408,8 +408,8 @@
             "body": "$fixture:updates/responses/eu_hyundai_gspa_di_token_exchange.json"
         },
         "GET /v0100/vehicle/TESTVIN0000000001": {
-            "status": 503,
-            "body": null
+            "status": 200,
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_vehicle_info.json"
         }
     }
 }

@@ -17,7 +17,6 @@ vehicle confirm their payload shapes.
 import logging
 from typing import Any
 
-from .driving_insight_eu import DrivingInsightMixin
 from .exceptions import APIError
 from .GspaApiEU import GspaApiEU
 from .mqtt_service_hub_eu import MqttServiceHubMixin
@@ -27,7 +26,7 @@ from .Vehicle import Vehicle
 _LOGGER = logging.getLogger(__name__)
 
 
-class KiaCciApiEU(DrivingInsightMixin, MqttServiceHubMixin, GspaApiEU):
+class KiaCciApiEU(MqttServiceHubMixin, GspaApiEU):
     """Kia EU CCI/GSPA API.
 
     Uses the CCI login flow (OneApp client_id 01b36c86) confirmed on
@@ -151,7 +150,6 @@ class KiaCciApiEU(DrivingInsightMixin, MqttServiceHubMixin, GspaApiEU):
             raise APIError("GSPA stored-status returned no data")
         self._apply_stored_status(token, vehicle, data)
         self._update_vehicle_gspa_data(token, vehicle)
-        self._update_di_data(token, vehicle)
 
     # ------------------------------------------------------------------
     # Door control (Kia per-action endpoints)

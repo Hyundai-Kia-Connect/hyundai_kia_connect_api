@@ -139,17 +139,14 @@ class DrivingInsightMixin:
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - DI vehicle-info read failed")
 
-    def get_di_vehicle_info(
-        self, token: Token, vehicle: Vehicle
-    ) -> dict[str, Any] | None:
+    def get_di_vehicle_info(self, token: Token, vehicle: Vehicle) -> None:
         """GET /vehicle/{vin}; caches supportedFeatures on the vehicle."""
         data = self._di_request(token, vehicle, f"/vehicle/{vehicle.VIN}")
         if data is None:
-            return None
+            return
         features = data.get("supportedFeatures")
         vehicle.driving_insight_supported_features = (
             [f for f in features if isinstance(f, str)]
             if isinstance(features, list)
             else []
         )
-        return data

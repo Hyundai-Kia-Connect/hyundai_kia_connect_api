@@ -39,27 +39,6 @@ def _answered(body: dict, status: int = 200):
     return fake
 
 
-def test_di_request_returns_data_on_success_envelope():
-    api = _api()
-    vehicle = Vehicle(id="VEHICLE-1", name="EV", VIN="TESTVIN0000000001")
-    body = {
-        "transactionId": "t1",
-        "status": "success",
-        "resultCode": 200000,
-        "resultMessage": "success",
-        "data": {"supportedFeatures": ["TRIPS"]},
-    }
-    token = _token()
-    token.di_access_token = "DI"
-    token.di_token_valid_until = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
-    with patch(
-        "hyundai_kia_connect_api.driving_insight_eu.requests.get", _answered(body)
-    ):
-        assert api._di_request(token, vehicle, "/vehicle/X") == {
-            "supportedFeatures": ["TRIPS"]
-        }
-
-
 def test_di_request_logs_unavailable_and_returns_none():
     api = _api()
     vehicle = Vehicle(id="VEHICLE-1", name="EV", VIN="TESTVIN0000000001")

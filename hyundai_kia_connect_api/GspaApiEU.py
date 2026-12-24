@@ -35,6 +35,7 @@ from .ApiImpl import (
 )
 from .ApiImplType1 import _check_response_for_errors
 from .cci_auth import CciAuthMixin
+from .driving_insight_eu import DrivingInsightMixin
 
 if TYPE_CHECKING:
     from .gspa.cipher_keys import GspaCipher
@@ -205,7 +206,7 @@ def parse_svm_detail(detail: dict[str, Any]) -> SVMDetails:
     )
 
 
-class GspaApiEU(SwUpdatePortalMixin, CciAuthMixin, ApiImpl):
+class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl):
     """Shared EU implementation using the OneApp (CCI) login flow
     and the GSPA secure-request layer."""
 
@@ -1763,6 +1764,8 @@ class GspaApiEU(SwUpdatePortalMixin, CciAuthMixin, ApiImpl):
             except Exception:
                 vehicle._valet_failed = True
                 _LOGGER.debug(f"{DOMAIN} - GSPA valet_status update failed")
+
+        self._update_di_data(token, vehicle)
 
     # ------------------------------------------------------------------
     # CCS2 property parser (shared by Hyundai and Kia CCI)

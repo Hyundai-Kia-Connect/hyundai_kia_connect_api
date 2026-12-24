@@ -1943,11 +1943,6 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
-      }),
-      dict({
-        'json': None,
         'method': 'POST',
         'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
@@ -1955,6 +1950,11 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -2234,11 +2234,6 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
-      }),
-      dict({
-        'json': None,
         'method': 'POST',
         'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
@@ -2246,6 +2241,11 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -2279,7 +2279,10 @@
       'defrost_is_on': False,
       'drive_mode': None,
       'driver_seat_location': None,
-      'driving_insight_supported_features': None,
+      'driving_insight_supported_features': list([
+        'TIRE_PRESSURE',
+        'TRIPS',
+      ]),
       'dtc_count': 0,
       'dtc_descriptions': dict({
       }),
@@ -2525,11 +2528,6 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
-      }),
-      dict({
-        'json': None,
         'method': 'POST',
         'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
@@ -2537,6 +2535,11 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -2815,11 +2818,6 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
-      }),
-      dict({
-        'json': None,
         'method': 'POST',
         'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
@@ -2827,6 +2825,11 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -3106,11 +3109,6 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
-      }),
-      dict({
-        'json': None,
         'method': 'POST',
         'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
@@ -3118,6 +3116,11 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -3401,11 +3404,6 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
-      }),
-      dict({
-        'json': None,
         'method': 'POST',
         'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
@@ -3413,6 +3411,11 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -3682,13 +3685,13 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
+        'method': 'POST',
+        'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
       dict({
         'json': None,
-        'method': 'POST',
-        'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -3957,13 +3960,18 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
+        'method': 'POST',
+        'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
       dict({
         'json': None,
-        'method': 'POST',
-        'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
+        'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({
@@ -3997,7 +4005,10 @@
       'defrost_is_on': False,
       'drive_mode': 'Eco',
       'driver_seat_location': None,
-      'driving_insight_supported_features': None,
+      'driving_insight_supported_features': list([
+        'TIRE_PRESSURE',
+        'TRIPS',
+      ]),
       'dtc_count': None,
       'dtc_descriptions': None,
       'enabled': True,
@@ -4237,11 +4248,6 @@
       }),
       dict({
         'json': None,
-        'method': 'GET',
-        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
-      }),
-      dict({
-        'json': None,
         'method': 'POST',
         'url': 'https://cci-api-eu.hyundai.com/auth/v1/token-exchange',
       }),
@@ -4249,6 +4255,11 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
     'vehicle': dict({

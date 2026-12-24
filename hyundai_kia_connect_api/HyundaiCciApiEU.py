@@ -16,7 +16,6 @@ from .const import (
     DOMAIN,
     ENGINE_TYPES,
 )
-from .driving_insight_eu import DrivingInsightMixin
 from .exceptions import APIError
 from .GspaApiEU import GspaApiEU
 from .mqtt_service_hub_eu import MqttServiceHubMixin
@@ -29,7 +28,7 @@ from .Vehicle import DailyDrivingStats, Vehicle
 _LOGGER = logging.getLogger(__name__)
 
 
-class HyundaiCciApiEU(DrivingInsightMixin, MqttServiceHubMixin, GspaApiEU):
+class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
     """Hyundai EU CCI/GSPA API.
 
     Uses the CCI login flow (OneApp client_id 4f4953b5) confirmed on
@@ -250,7 +249,6 @@ class HyundaiCciApiEU(DrivingInsightMixin, MqttServiceHubMixin, GspaApiEU):
             raise APIError("GSPA stored-status returned no data")
         self._apply_stored_status(token, vehicle, data)
         self._update_vehicle_extras(token, vehicle)
-        self._update_di_data(token, vehicle)
 
     def _update_vehicle_extras(self, token: Token, vehicle: Vehicle) -> None:
         """Driving info, history and GSPA reads that follow a stored-status update."""
