@@ -945,6 +945,12 @@ class ApiImpl:
         """Return the latest SVM composite image and metadata."""
         raise NotImplementedError("get_svm_details is not implemented for this region")
 
+    def update_sw_update_info(self, vehicle: Vehicle) -> None:
+        """Refresh the infotainment update fields from the update portal."""
+        raise NotImplementedError(
+            "update_sw_update_info is not implemented for this region"
+        )
+
     def request_svm_capture(
         self,
         token: Token,

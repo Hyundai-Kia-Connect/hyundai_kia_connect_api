@@ -284,6 +284,16 @@ class Vehicle:
     # duplicate storage). HA entities read tire_pressure_<pos>_unit for
     # native_unit via the DYNAMIC_UNIT pattern.
     tire_pressure_unit: PressureUnit | None = None
+    # Infotainment (ccNC) update availability from the EU update portal,
+    # refreshed on demand (VehicleManager.get_sw_update_info). None = not
+    # checked, or the catalog does not know the car's current version.
+    sw_update_available: bool | None = None
+    # The pendrive software target the portal publishes when an update is
+    # available.
+    sw_update_target: str | None = None
+    # When the portal read last completed (every answered call, whatever
+    # the fields resolved to): the caller's cadence control.
+    sw_update_last_updated_at: datetime.datetime | None = None
     # Drive mode (CCS2 Chassis.DrivingMode.State): Eco/Sport/Comfort/Snow/Smart…
     drive_mode: str | None = None
     # Low oil level warning (HEV/ICE, CCS2 Drivetrain.InternalCombustionEngine.OilLevelWarning).

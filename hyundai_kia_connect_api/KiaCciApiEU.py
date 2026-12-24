@@ -43,6 +43,8 @@ class KiaCciApiEU(MqttServiceHubMixin, GspaApiEU):
     outcomes arrive via the push channel or the cached state read.
     """
 
+    SW_UPDATE_PORTAL_BRAND_CODE = "KM"
+
     # Door lock and unlock via the shared "door" endpoint +
     # {"command": "close"/"open"} live-proven on a Kia PV5 (2026-09-19):
     # 202 S 202-000, fresh stored-status 7 s (lock) / 4 s (unlock)

@@ -41,6 +41,8 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
     ``MqttServiceHubMixin`` and ``mqtt_client.py``.
     """
 
+    SW_UPDATE_PORTAL_BRAND_CODE = "HM"
+
     # Brand constants (Hyundai OneApp EU, confirmed on production endpoints).
     ONEAPP_CLIENT_ID = "4f4953b5-02e1-4dbc-8599-87e983ee1be5"
     ONEAPP_REDIRECT_URI = "https://oneapp.hyundai.com/redirect"
