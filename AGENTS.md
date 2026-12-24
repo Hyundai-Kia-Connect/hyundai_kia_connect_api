@@ -35,6 +35,9 @@ signatures, `Vehicle` attributes) can break kia_uvo.
 - **Don't bump versions or edit `HISTORY.rst`.** The release workflow does
   both.
 - Contributors outside the org may have at most 4 open PRs at a time.
+- **Replies on PRs come from humans only.** AI may write the initial PR,
+  including its description. Agents must not write or post replies to comments
+  or reviews.
 - **Back root-cause claims with a log.** Don't write "same bug as #X" or
   "caused by Y" in a comment unless a capture proves it. If you don't have
   one, say so and get it first.
@@ -66,6 +69,8 @@ signatures, `Vehicle` attributes) can break kia_uvo.
   region checks, region-named fields or "EU only" notes). The one exception is
   the region/brand dispatch in `get_implementation_by_region_brand`. If a
   region needs different behaviour, override it in that region's class.
+- `utils.py` is for shared helpers only. Mapping a region's API fields or
+  values is region-specific logic, so it belongs in that region's class.
 - Vehicle state lives on the `Vehicle` dataclass. Add new state as a field
   there and populate it in the region's parser. Don't attach ad-hoc attributes.
 - Constants and enums go in `const.py`. Errors use the hierarchy in
