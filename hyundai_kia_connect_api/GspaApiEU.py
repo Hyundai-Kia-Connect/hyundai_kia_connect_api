@@ -1549,6 +1549,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         vehicle.supports.climate_duration_setting = (
             None if level is None else level == 1
         )
+        # Best-effort refinement: the legacy read above already hard-fails
+        # on auth/http, so a carinfo failure stays silent.
+        try:
+            self._update_capabilities_from_carinfo(token, vehicle)
+        except Exception:
+            _LOGGER.debug(f"{DOMAIN} - GSPA carinfo supports update failed")
 
     def _get_legacy_profile_headers(
         self, token: Token, vehicle: Vehicle
@@ -3533,15 +3539,6 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             "PHEV4",
         }
     )
-
-    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
-        """Derive vehicle.supports from the CCI carinfo profile read.
-
-        GET /gspa/v1/vehicles/{carId}/profile is the app's profile
-        payload; VehicleManager.initialize_vehicles calls this ApiImpl
-        hook once per vehicle.
-        """
-        self._update_capabilities_from_carinfo(token, vehicle)
 
     def _update_capabilities_from_carinfo(self, token: Token, vehicle: Vehicle) -> None:
         """Derive vehicle.supports from the carinfo profile.

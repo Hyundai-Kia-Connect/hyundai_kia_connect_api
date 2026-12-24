@@ -1252,7 +1252,12 @@ def test_update_vehicle_profile_derives_supports_from_carinfo():
                 / f"eu_hyundai_gspa_carinfo_profile{'_tucson' if name == 'tucson' else ''}.json"
             ).read_text(encoding="utf-8")
         )
-        with patch.object(api, "_gspa_get", return_value=fixture["data"]):
+        session = MagicMock(status_code=200, json=lambda: {"resMsg": {}})
+        with (
+            patch.object(api, "_gspa_get", return_value=fixture["data"]),
+            patch.object(api, "session") as legacy_session,
+        ):
+            legacy_session.get.return_value = session
             api.update_vehicle_profile(_make_token(), vehicle)
         for item, value in expected.items():
             assert getattr(vehicle.supports, item, "__missing__") == value, name
