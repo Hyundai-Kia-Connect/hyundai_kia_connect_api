@@ -1062,25 +1062,6 @@ def test_kia_charging_current_sends_the_level_field():
     assert body == {"chargingCurrent": 1, "command": "set"}
 
 
-def test_capabilities_false_gates_the_request():
-    """A carinfo block reporting the feature off stops the command before
-    any request; None (unknown) and True proceed (the block has no
-    capture yet, so these gate combinations are unit-tested deliberately)."""
-    api = _make_api()
-    vehicle = _make_vehicle()
-    with patch.object(api, "_gspa_post_for_data") as post:
-        vehicle.supports.climate_start = False
-        with pytest.raises(UnsupportedControlError):
-            api.start_climate(_make_token(), vehicle, ClimateRequestOptions())
-        post.assert_not_called()
-        vehicle.supports.climate_start = None
-        api.start_climate(_make_token(), vehicle, ClimateRequestOptions())
-        assert post.call_count == 1
-        vehicle.supports.climate_start = True
-        api.start_climate(_make_token(), vehicle, ClimateRequestOptions())
-        assert post.call_count == 2
-
-
 def test_capabilities_engine_panel_gate():
     """The remote-start request stays when either engine flag allows it,
     mirroring the app panel gate (engineClimateStart || engineStart)."""
@@ -1122,13 +1103,13 @@ def test_engine_gate_drops_the_dead_fe_branch():
     assert caps["engine_start"] is True
 
 
-def test_lamp_off_gates_turn_off_lamp_not_the_valet_action():
-    """The lamp capability gates turn_off_lamp; the valet action carries no
-    capability gate (it is stamped by serviceOption.remoteValetActOption)."""
+def test_lamp_off_does_not_gate_the_valet_action():
+    """The lamp capability gates turn_off_lamp at the manager level; the
+    impl-side valet action carries no capability gate (it is stamped by
+    serviceOption.remoteValetActOption)."""
     api = _make_api()
     vehicle = _make_vehicle()
     vehicle.supports.lamp_off = False
     with patch.object(api, "_gspa_control_command") as post:
-        with pytest.raises(UnsupportedControlError):
-            api.turn_off_lamp(_make_token(), vehicle)
-        post.assert_not_called()
+        api.valet_mode_action(_make_token(), vehicle, "set")
+        assert post.call_count == 1

@@ -2758,11 +2758,6 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         (202 on a PV5) but the behavioral difference is unverified, so
         the library keeps the plain door-lock/door-unlock surface.
         """
-        raise_if_capabilities_say_no(
-            vehicle,
-            "door_lock" if action == VEHICLE_LOCK_ACTION.LOCK else "door_unlock",
-            "door lock/unlock",
-        )
         endpoint = "door-lock" if action == VEHICLE_LOCK_ACTION.LOCK else "door-unlock"
         return self._gspa_control_command(token, vehicle, endpoint, {"command": "set"})
 
@@ -2782,13 +2777,6 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
     def charge_port_action(
         self, token: Token, vehicle: Vehicle, action: CHARGE_PORT_ACTION
     ) -> str:
-        raise_if_capabilities_say_no(
-            vehicle,
-            "charge_port_open"
-            if action == CHARGE_PORT_ACTION.OPEN
-            else "charge_port_close",
-            "charge port",
-        )
         command = "open" if action == CHARGE_PORT_ACTION.OPEN else "close"
         return self._gspa_control_command(
             token, vehicle, "portdoor", {"command": command}
@@ -2808,7 +2796,6 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
     def turn_off_lamp(
         self, token: Token, vehicle: Vehicle, mode: LAMP_MODE = LAMP_MODE.ALL_OFF
     ) -> str:
-        raise_if_capabilities_say_no(vehicle, "lamp_off", "lamp off")
         return self._gspa_control_command(
             token, vehicle, "lamp", {"command": mode.value}
         )
@@ -2874,7 +2861,6 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
     def start_climate(
         self, token: Token, vehicle: Vehicle, options: ClimateRequestOptions
     ) -> str:
-        raise_if_capabilities_say_no(vehicle, "climate_start", "climate start")
         body: dict[str, Any] = {"command": "start"}
         if options.set_temp is not None:
             body["hvacTemp"] = str(options.set_temp)
