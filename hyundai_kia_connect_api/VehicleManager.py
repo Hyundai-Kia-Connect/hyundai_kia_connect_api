@@ -54,6 +54,7 @@ from .KiaUvoApiUSA import KiaUvoApiUSA
 from .mqtt_push_session import MqttPushSession
 from .svm import SVMDetails
 from .Token import Token
+from .utils import raise_if_capabilities_say_no
 from .Vehicle import Vehicle
 
 _LOGGER = logging.getLogger(__name__)
@@ -289,9 +290,9 @@ class VehicleManager:
     def start_climate(
         self, vehicle_id: str, options: ClimateRequestOptions
     ) -> str | None:
-        return self.api.start_climate(
-            self._require_token(), self.get_vehicle(vehicle_id), options
-        )
+        vehicle = self.get_vehicle(vehicle_id)
+        raise_if_capabilities_say_no(vehicle, "climate_start", "climate start")
+        return self.api.start_climate(self._require_token(), vehicle, options)
 
     def stop_climate(self, vehicle_id: str) -> str | None:
         return self.api.stop_climate(
@@ -321,17 +322,17 @@ class VehicleManager:
         )
 
     def lock(self, vehicle_id: str) -> str | None:
+        vehicle = self.get_vehicle(vehicle_id)
+        raise_if_capabilities_say_no(vehicle, "door_lock", "door lock")
         return self.api.lock_action(
-            self._require_token(),
-            self.get_vehicle(vehicle_id),
-            VEHICLE_LOCK_ACTION.LOCK,
+            self._require_token(), vehicle, VEHICLE_LOCK_ACTION.LOCK
         )
 
     def unlock(self, vehicle_id: str) -> str | None:
+        vehicle = self.get_vehicle(vehicle_id)
+        raise_if_capabilities_say_no(vehicle, "door_unlock", "door unlock")
         return self.api.lock_action(
-            self._require_token(),
-            self.get_vehicle(vehicle_id),
-            VEHICLE_LOCK_ACTION.UNLOCK,
+            self._require_token(), vehicle, VEHICLE_LOCK_ACTION.UNLOCK
         )
 
     def start_charge(self, vehicle_id: str) -> str | None:
@@ -363,9 +364,9 @@ class VehicleManager:
     def turn_off_lamp(
         self, vehicle_id: str, mode: LAMP_MODE = LAMP_MODE.ALL_OFF
     ) -> str:
-        return self.api.turn_off_lamp(
-            self._require_token(), self.get_vehicle(vehicle_id), mode
-        )
+        vehicle = self.get_vehicle(vehicle_id)
+        raise_if_capabilities_say_no(vehicle, "lamp_off", "lamp off")
+        return self.api.turn_off_lamp(self._require_token(), vehicle, mode)
 
     def stop_rear_seat_alarm(self, vehicle_id: str) -> str:
         return self.api.stop_rear_seat_alarm(
@@ -439,14 +440,18 @@ class VehicleManager:
         )
 
     def open_charge_port(self, vehicle_id: str) -> str:
+        vehicle = self.get_vehicle(vehicle_id)
+        raise_if_capabilities_say_no(vehicle, "charge_port_open", "charge port")
         return self.api.charge_port_action(
-            self._require_token(), self.get_vehicle(vehicle_id), CHARGE_PORT_ACTION.OPEN
+            self._require_token(), vehicle, CHARGE_PORT_ACTION.OPEN
         )
 
     def close_charge_port(self, vehicle_id: str) -> str:
+        vehicle = self.get_vehicle(vehicle_id)
+        raise_if_capabilities_say_no(vehicle, "charge_port_close", "charge port")
         return self.api.charge_port_action(
             self._require_token(),
-            self.get_vehicle(vehicle_id),
+            vehicle,
             CHARGE_PORT_ACTION.CLOSE,
         )
 
