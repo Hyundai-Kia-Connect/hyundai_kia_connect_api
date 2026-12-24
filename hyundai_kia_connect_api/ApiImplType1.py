@@ -76,6 +76,7 @@ from .utils import (
     pressure_or_none,
     raise_for_http_status,
     refine_dte_distance,
+    rounded_climate_temperature,
     window_is_open,
 )
 from .Vehicle import (
@@ -1762,13 +1763,10 @@ class ApiImplType1(ApiImpl):
         def _build_combined_fatc_set(
             dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
         ) -> dict[str, object]:
-            temp: float = dep.temperature if dep.temperature is not None else 21.0
-            if temperature_unit == 0:
-                temp = round(temp * 2.0) / 2.0
-                if temp > 27.0:
-                    temp = 27.0
-                elif temp < 17.0:
-                    temp = 17.0
+            temp = rounded_climate_temperature(
+                dep.temperature if dep.temperature is not None else 21.0,
+                temperature_unit,
+            )
             return {
                 "airCtrl": 1 if dep.climate_enabled else 0,
                 "airTemp": {
@@ -1879,13 +1877,10 @@ class ApiImplType1(ApiImpl):
             def _build_flat_hvac_set(
                 dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
             ) -> dict[str, object]:
-                temp: float = dep.temperature if dep.temperature is not None else 21.0
-                if temperature_unit == 0:
-                    temp = round(temp * 2.0) / 2.0
-                    if temp > 27.0:
-                        temp = 27.0
-                    elif temp < 17.0:
-                        temp = 17.0
+                temp = rounded_climate_temperature(
+                    dep.temperature if dep.temperature is not None else 21.0,
+                    temperature_unit,
+                )
                 return {
                     "airCtrl": 1 if dep.climate_enabled else 0,
                     "airTemp": {
