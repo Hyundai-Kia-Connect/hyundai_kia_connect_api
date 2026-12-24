@@ -299,6 +299,12 @@ class SessionTicketAdapter(HTTPAdapter):
 
 
 class RetrySession(ApiImplSession):
+    """Retries connection errors, plus read timeouts for replay-safe calls.
+
+    A read timeout means the server may already have the request, so other
+    POSTs re-raise instead of repeating a possibly-applied command (#1699).
+    """
+
     def __init__(self, max_retries: int = 3, delay: int = 2, backoff: int = 2) -> None:
         super().__init__()
         self.mount("https://", SessionTicketAdapter())
@@ -306,16 +312,23 @@ class RetrySession(ApiImplSession):
         self.delay = delay
         self.backoff = backoff
 
+    def get(self, url: str | bytes, **kwargs: Any) -> requests.Response:
+        return self._request_with_retry("GET", url, replay_safe=True, **kwargs)
+
     def post(
         self, url: str | bytes, data: Any = None, json: Any = None, **kwargs: Any
     ) -> requests.Response:
-        return self._request_with_retry("POST", url, data=data, json=json, **kwargs)
+        replay_safe: bool = kwargs.pop("replay_safe", False)
+        return self._request_with_retry(
+            "POST", url, replay_safe=replay_safe, data=data, json=json, **kwargs
+        )
 
     def _request_with_retry(
-        self, method: str, url: str | bytes, **kwargs: Any
+        self, method: str, url: str | bytes, replay_safe: bool, **kwargs: Any
     ) -> requests.Response:
         attempt = 0
         current_delay = self.delay
+        last_exception: Exception
 
         while attempt < self.max_retries:
             try:
@@ -326,6 +339,16 @@ class RetrySession(ApiImplSession):
             except requests.exceptions.ConnectionError as e:
                 _LOGGER.debug(
                     f"{DOMAIN} - Attempt {attempt + 1}: Connection error ({e}), retrying..."
+                )
+                last_exception = e
+                time.sleep(current_delay)
+                current_delay *= self.backoff
+                attempt += 1
+            except RequestTimeoutError as e:
+                if not replay_safe:
+                    raise
+                _LOGGER.debug(
+                    f"{DOMAIN} - Attempt {attempt + 1}: Timeout ({e}), retrying..."
                 )
                 last_exception = e
                 time.sleep(current_delay)
@@ -1591,7 +1614,8 @@ class KiaUvoApiCA(ApiImpl):
         headers["vehicleId"] = vehicle.id
         headers["transactionId"] = action_id
         headers["pAuth"] = self._get_pin_token(token)
-        response = self.sessions.post(url, headers=headers)
+        # A status poll repeats harmlessly; commands below do not opt in.
+        response = self.sessions.post(url, headers=headers, replay_safe=True)
         response = response.json()
 
         response_code = response.get("responseHeader", {}).get("responseCode")
