@@ -36,6 +36,9 @@ class GenesisCciApiEU(MqttServiceHubMixin, GspaApiEU):
     SERVICE_HUB_BASE = "egw-svchub-ccs-g-eu.eu-central.hmgmobility.com:31010"
     CCSP_CLIENT_SERVICE_ID = "50e3b8b0-ced5-43b7-8a42-f86ac92fe50e"
     PUSH_PROVIDER_ID = "c1d0a320-600b-4f19-801a-e61babcc2c23"
+    # The owner-portal catalog answers Genesis VINs under the shared
+    # update.hyundai.com host with brand code "GN" (live-verified 2026-12-25).
+    SW_UPDATE_PORTAL_BRAND_CODE = "GN"
 
     def get_push_credentials(self, token: Token) -> tuple[str, str] | None:
         """The Genesis broker serves the delivery ACL at subscribe time."""
