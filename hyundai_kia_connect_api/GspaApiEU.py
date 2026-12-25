@@ -612,6 +612,7 @@ class GspaApiEU(SwUpdatePortalMixin, CciAuthMixin, ApiImpl):
             vehicle.supports.window_control = False
             vehicle.supports.valet_mode = True
             vehicle.supports.svm = False
+            vehicle.supports.sw_update_info = bool(self.SW_UPDATE_PORTAL_BRAND_CODE)
             vehicles.append(vehicle)
 
         return vehicles

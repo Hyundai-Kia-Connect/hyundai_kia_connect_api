@@ -70,18 +70,31 @@ def test_vehicle_supports_not_shared_between_vehicles():
             # mqtt_push = the metadata's judgement (this test's parse
             # runs without it, so the flag stays unknown here).
             VehicleSupports(
-                window_control=True, valet_mode=True, svm=True, mqtt_push=None
+                window_control=True,
+                valet_mode=True,
+                svm=True,
+                mqtt_push=None,
+                sw_update_info=True,
             ),
         ),
         (
             lambda: _cci_vehicle(KiaCciApiEU),
             VehicleSupports(
-                window_control=True, valet_mode=True, svm=False, mqtt_push=None
+                window_control=True,
+                valet_mode=True,
+                svm=False,
+                mqtt_push=None,
+                sw_update_info=True,
             ),
         ),
         (
             lambda: _cci_vehicle(GenesisCciApiEU),
-            VehicleSupports(window_control=False, valet_mode=True, svm=False),
+            VehicleSupports(
+                window_control=False,
+                valet_mode=True,
+                svm=False,
+                sw_update_info=False,
+            ),
         ),
     ],
     ids=["type1", "br", "eu_cci_hyundai", "eu_cci_kia", "eu_cci_genesis"],
