@@ -275,3 +275,8 @@ class MQTT_PUSH_CONNECTION_STATE(str, Enum):
     ONLINE = "ONLINE"
     OFFLINE = "OFFLINE"
     UNKNOWN = "UNKNOWN"
+
+
+# Driving Insight /vehicle/{vin} supportedFeatures wire names.
+DI_TIRE_PRESSURE_FEATURE: str = "TIRE_PRESSURE"
+DI_TRIPS_FEATURE: str = "TRIPS"
