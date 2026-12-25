@@ -93,6 +93,7 @@ from .svm import (
     redact_svm_metadata,
 )
 from .svm import parse_svm_timestamp as _parse_gspa_svm_timestamp
+from .sw_update_portal_eu import SwUpdatePortalMixin
 from .Token import Token
 from .utils import (
     bool_or_none,
@@ -204,11 +205,14 @@ def parse_svm_detail(detail: dict[str, Any]) -> SVMDetails:
     )
 
 
-class GspaApiEU(CciAuthMixin, ApiImpl):
+class GspaApiEU(SwUpdatePortalMixin, CciAuthMixin, ApiImpl):
     """Shared EU implementation using the OneApp (CCI) login flow
     and the GSPA secure-request layer."""
 
     data_timezone = dt.UTC
+    # The owner-facing update catalog is brand-global; the brand
+    # code differs (stamped on the brand classes).
+    SW_UPDATE_PORTAL_HOST = "https://update.hyundai.com"
 
     # Remote control ships per brand only after live verification of the
     # GSPA command layer on that brand. Subclasses flip this to True.

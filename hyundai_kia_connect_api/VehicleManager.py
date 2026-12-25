@@ -213,6 +213,14 @@ class VehicleManager:
             self._require_token(), self.get_vehicle(vehicle_id)
         )
 
+    def update_sw_update_info(self, vehicle_id: str) -> None:
+        """Refresh ``vehicle.sw_update_*`` from the region update portal.
+
+        A public per-VIN catalog lookup, on demand — nothing in the
+        cached-poll path calls it.
+        """
+        self.api.update_sw_update_info(self.get_vehicle(vehicle_id))
+
     def request_svm_capture(
         self, vehicle_id: str, acknowledged_warning: bool
     ) -> SVMDetails:

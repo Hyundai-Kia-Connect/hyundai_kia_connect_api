@@ -1,0 +1,96 @@
+{
+    "status": 200,
+    "valid": "N",
+    "message": "success",
+    "data": [
+        {
+            "genNm": "Santa Fe Hybrid 2024~2026",
+            "vehlNm": "SANTA FE",
+            "genCarImg": "https://update.kia.com/s3/upload/global/carimg/20251121/hwuot0kgcuwledubewtcncga.png",
+            "subCarImg": "https://update.kia.com/s3/static/no-image/vehicle-veil-hm.png",
+            "genCarNo": 2250,
+            "disCarNo": null,
+            "vin": "TESTVIN0000000001",
+            "saleCd": null,
+            "carYear": "24",
+            "newCarYn": "Y",
+            "updateScheduledYn": null,
+            "usrSwVersion": "MX5.EUR.ccNC.001.002.260312",
+            "usrSwNotiNoEnc": "nE1bmW",
+            "usrSwPostDate": null,
+            "usrCamSwVersion": null,
+            "swInfo": [
+                {
+                    "swTp": "0",
+                    "wipl": "Y",
+                    "pfmCd": "PFM23",
+                    "pfmNm": "ccNC Navigation",
+                    "dvs": null,
+                    "notiNoEnc": "Oyg7MO",
+                    "postDate": "2026.11",
+                    "endYn": "N",
+                    "downInfo": ["com.hyundai.update.nau://<redacted>"],
+                    "rearYn": "N",
+                    "downYn": "Y",
+                    "mcd": 101698,
+                    "swVer": [
+                        "MX5.ERT.ccNC_Lite.001.002.260828",
+                        "MX5.EUR.ccNC.001.002.260828"
+                    ]
+                }
+            ],
+            "prodYear": "26",
+            "wiPl": "Y",
+            "disYn": null,
+            "fsc": "<redacted>",
+            "bcarNo": null,
+            "lcorp": "hyundai"
+        },
+        {
+            "genNm": "Santa Fe Plug-in Hybrid 2024~2026",
+            "vehlNm": "SANTA FE",
+            "genCarImg": "https://update.kia.com/s3/upload/global/carimg/20251121/rodro3nsnpvqz6nbzkcf26ph.png",
+            "subCarImg": "https://update.kia.com/s3/static/no-image/vehicle-veil-hm.png",
+            "genCarNo": 2252,
+            "disCarNo": null,
+            "vin": "TESTVIN0000000001",
+            "saleCd": null,
+            "carYear": "24",
+            "newCarYn": "Y",
+            "updateScheduledYn": null,
+            "usrSwVersion": "MX5.EUR.ccNC.001.002.260312",
+            "usrSwNotiNoEnc": "nE1bmW",
+            "usrSwPostDate": null,
+            "usrCamSwVersion": null,
+            "swInfo": [
+                {
+                    "swTp": "0",
+                    "wipl": "Y",
+                    "pfmCd": "PFM23",
+                    "pfmNm": "ccNC Navigation",
+                    "dvs": null,
+                    "notiNoEnc": "Oyg7MO",
+                    "postDate": "2026.11",
+                    "endYn": "N",
+                    "downInfo": ["com.hyundai.update.nau://<redacted>"],
+                    "rearYn": "N",
+                    "downYn": "Y",
+                    "mcd": 101699,
+                    "swVer": [
+                        "MX5.ERT.ccNC_Lite.001.002.260828",
+                        "MX5.EUR.ccNC.001.002.260828"
+                    ]
+                }
+            ],
+            "prodYear": "26",
+            "wiPl": "Y",
+            "disYn": null,
+            "fsc": "<redacted>",
+            "bcarNo": null,
+            "lcorp": "hyundai"
+        }
+    ],
+    "_fixture_meta": {
+        "source": "live POST update.hyundai.com/api/search/vin, HM/EU/EN, Santa Fe HEV 2026 owner VIN, 2026-12-24 session; VIN placeholdered, downInfo/fsc redacted"
+    }
+}

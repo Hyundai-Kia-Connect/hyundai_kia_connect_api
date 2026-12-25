@@ -65,6 +65,23 @@ Region 9 (Europe (Beta)) vehicles use the CCI login flow and the GSPA REST layer
   result travels on it; outcomes arrive via a fresh stored-status read or push.
 - Full EU error-code reference with the app-side code names:
   ``EU_ERROR_CODE_TABLE.md`` in the repository root.
+- **Infotainment (ccNC) update availability** is an on-demand read:
+  ``VehicleManager.update_sw_update_info(vehicle_id)``; nothing in the cached
+  poll calls it. It queries the owner-facing catalog the update pages use
+  (``update.hyundai.com`` / ``update.kia.com``, ``POST /api/search/vin``,
+  per VIN, no authentication, works without a subscription) and fills
+  ``Vehicle.sw_update_available``, ``sw_update_target`` and
+  ``sw_update_last_updated_at``. Run it after a cached update so
+  ``software_version`` is known: the catalog compares only when it knows
+  the car's build. A published USB file built newer than the car answers
+  ``True`` with a ``.EUR.`` non-Lite row preferred as the target; the same
+  build answers ``False``; an unknown car or version stays ``None``. This
+  is the head-unit / USB track and is unrelated to the ECU/OTA surface
+  (``needUpdate``, ``ota-updates``): a car without remote OTA gets
+  ``404-007`` there, which means "not applicable". For the owner flow: on
+  the page, Search by VIN, then Download from a PC (mobile downloads are
+  blocked), and the same card links the official USB preparation guide; the
+  VIN cannot be prefilled with a link.
 
 China (Hyundai Bluelink / Kia UVO CN)
 -------------------------------------
