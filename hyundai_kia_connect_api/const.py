@@ -277,6 +277,8 @@ class MQTT_PUSH_CONNECTION_STATE(str, Enum):
     UNKNOWN = "UNKNOWN"
 
 
-# Driving Insight /vehicle/{vin} supportedFeatures wire names.
-DI_TIRE_PRESSURE_FEATURE: str = "TIRE_PRESSURE"
-DI_TRIPS_FEATURE: str = "TRIPS"
+class DRIVING_INSIGHT_FEATURE(str, Enum):
+    """Driving Insight /vehicle/{vin} supportedFeatures wire values."""
+
+    TIRE_PRESSURE = "TIRE_PRESSURE"
+    TRIPS = "TRIPS"
