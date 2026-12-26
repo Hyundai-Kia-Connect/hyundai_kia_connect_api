@@ -127,6 +127,9 @@ class KiaCciApiEU(MqttServiceHubMixin, GspaApiEU):
     REQUEST_ID_HEADER = "X-Request-Id"
     DEVICE_ID_HEADER = "X-Userdevice-Id"
 
+    DI_BASE_URL = "https://apigw-eu.hmg-corp.io/di-kia-eu/v0100"
+    DRIVING_INSIGHT_VERIFIED = True
+
     def update_vehicle_with_cached_state(self, token: Token, vehicle: Vehicle) -> None:
         """Fetch GSPA stored-status and update vehicle properties.
 

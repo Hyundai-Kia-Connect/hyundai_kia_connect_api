@@ -1,0 +1,36 @@
+{
+    "_fixture_meta": {
+        "source": "live DI /vehicle/{vin} read, Hyundai Santa Fe HEV 2026 EU CCI, 2026-11-23 (same session as the token-exchange capture); transactionId/VIN/uuids placeholdered, every other value raw",
+        "description": "success envelope carrying supportedFeatures ['TIRE_PRESSURE','TRIPS'] - the list drives the feature-gated DI reads"
+    },
+    "transactionId": "DI-TRANSACTION-PLACEHOLDER",
+    "status": "success",
+    "resultCode": 200000,
+    "resultMessage": "success",
+    "data": {
+        "puid": "PUID-PLACEHOLDER",
+        "country": "pl",
+        "ccsMasterCarId": "VEHICLE-1",
+        "specificationId": "SPEC-PLACEHOLDER",
+        "vin": "TESTVIN0000000001",
+        "parentId": 0,
+        "ccsFullEnrollYn": true,
+        "mainSupportYn": true,
+        "primaryUserYn": true,
+        "ccsAgreedNewTermsYn": true,
+        "ccsNewTermsConsentedDate": "2026-02-18T11:23:52",
+        "grantCcsControlYn": true,
+        "ownershipType": 3,
+        "ccsEnrollmentDate": "2026-02-20T14:06:32",
+        "supportedFeatures": ["TIRE_PRESSURE", "TRIPS"],
+        "availableSelectiveTerms": [],
+        "consentedTerms": [
+            {
+                "termsCode": "DI",
+                "required": true,
+                "consent": true,
+                "consentDate": "2026-02-20T12:06:53"
+            }
+        ]
+    }
+}

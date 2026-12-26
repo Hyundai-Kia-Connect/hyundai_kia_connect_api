@@ -275,3 +275,10 @@ class MQTT_PUSH_CONNECTION_STATE(str, Enum):
     ONLINE = "ONLINE"
     OFFLINE = "OFFLINE"
     UNKNOWN = "UNKNOWN"
+
+
+class DRIVING_INSIGHT_FEATURE(str, Enum):
+    """Driving Insight /vehicle/{vin} supportedFeatures wire values."""
+
+    TIRE_PRESSURE = "TIRE_PRESSURE"
+    TRIPS = "TRIPS"

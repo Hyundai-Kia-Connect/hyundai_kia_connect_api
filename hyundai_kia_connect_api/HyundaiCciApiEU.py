@@ -59,6 +59,12 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
     CCSP_CLIENT_SERVICE_ID = "4f4953b5-02e1-4dbc-8599-87e983ee1be5"
     PUSH_PROVIDER_ID = "33258e5f-b8c8-459e-add1-1e94217ba148"
 
+    # Driving Insight reads, live-verified on a Santa Fe HEV
+    # (2026-11-23: token-exchange DI, vehicle info, tire/bound, trips,
+    # odometer; EV-family reads answer the feature-gate 400).
+    DI_BASE_URL = "https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100"
+    DRIVING_INSIGHT_VERIFIED = True
+
     # Hyundai EU CCI remote control is live-verified.
     GSPA_REMOTE_CONTROL_VERIFIED = True
 
