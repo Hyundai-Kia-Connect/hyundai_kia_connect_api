@@ -557,6 +557,28 @@ def _ca_kia_ev() -> tuple[ApiImpl, Token, Vehicle]:
     return api, token, vehicle
 
 
+@pytest.mark.parametrize("generation", ["G3", "G1", None])
+def test_ca_kia_charge_limits_by_generation(
+    generation: str | None,
+    sent_requests: list[dict[str, Any]],
+    snapshot: SnapshotAssertion,
+) -> None:
+    api, token, vehicle = _ca_kia_ev()
+    vehicle.generation = generation
+    assert api.set_charge_limits(token, vehicle, 80, 90) == "TX-1"
+    assert {"requests": sent_requests} == snapshot
+
+
+def test_ca_hyundai_g3_keeps_setsoc(sent_requests: list[dict[str, Any]]) -> None:
+    _, token, vehicle = _ca_kia_ev()
+    vehicle.generation = "G3"
+    api = VehicleManager.get_implementation_by_region_brand(
+        _key(REGIONS, REGION_CANADA), _key(BRANDS, BRAND_HYUNDAI), "en"
+    )
+    api.set_charge_limits(token, vehicle, 80, 90)
+    assert sent_requests[-1]["url"].endswith("evc/setsoc")
+
+
 @pytest.mark.parametrize(
     "options",
     [
