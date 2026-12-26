@@ -22,13 +22,25 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from .const import DOMAIN, DRIVING_INSIGHT_FEATURE
+from .const import DOMAIN, DRIVING_INSIGHT_FEATURE, PressureUnit
+from .utils import float_or_none, parse_datetime
 
 if TYPE_CHECKING:
     from .Token import Token
     from .Vehicle import Vehicle
 
 _LOGGER = logging.getLogger(DOMAIN)
+
+
+# DI tire/bound values are already display-unit values (firstFl/firstFr/
+# firstRl/firstRr with firstUnit), NOT the CCS2 raw scale
+# (PRESSURE_SCALES). Live sample: firstUnit 2 (bar) with 2.3 = 2.3 bar.
+_TIRE_BOUND_KEYS = (
+    ("firstFl", "tire_pressure_front_left"),
+    ("firstFr", "tire_pressure_front_right"),
+    ("firstRl", "tire_pressure_rear_left"),
+    ("firstRr", "tire_pressure_rear_right"),
+)
 
 
 class DrivingInsightMixin:
@@ -138,6 +150,10 @@ class DrivingInsightMixin:
                 self.get_di_vehicle_info(token, vehicle)
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - DI vehicle-info read failed")
+        try:
+            self._apply_di_tire_bound(token, vehicle)
+        except Exception:
+            _LOGGER.debug(f"{DOMAIN} - DI tire/bound read failed")
 
     def get_di_vehicle_info(self, token: Token, vehicle: Vehicle) -> None:
         """GET /vehicle/{vin}; caches supportedFeatures on the vehicle."""
@@ -157,3 +173,46 @@ class DrivingInsightMixin:
             except ValueError:
                 _LOGGER.debug(f"{DOMAIN} - unknown Driving Insight feature {feature!r}")
         vehicle.driving_insight_supported_features = parsed
+
+    def _apply_di_tire_bound(self, token: Token, vehicle: Vehicle) -> None:
+        """Fill tire_pressure_* from /tire/bound when stored-status has none.
+
+        The DI values are display-unit values in the unit of firstUnit.
+        They fill the fields only when the CCS2 display unit matches;
+        with no display unit reported the values are filled anyway.
+        """
+        features = vehicle.driving_insight_supported_features or []
+        if DRIVING_INSIGHT_FEATURE.TIRE_PRESSURE not in features:
+            return
+        # The read route needs vin as a query parameter; without it a Kia
+        # PV5 answers HTTP 500 / 500000 (fellek, discussion #1909).
+        data = self._di_request(token, vehicle, f"/tire/bound?vin={vehicle.VIN}")
+        if not data:
+            return
+        unit_raw = data.get("firstUnit")
+        if unit_raw is None:
+            _LOGGER.debug(f"{DOMAIN} - DI tire/bound carries no firstUnit")
+            return
+        try:
+            di_unit = PressureUnit(int(unit_raw))
+        except (TypeError, ValueError):
+            _LOGGER.debug(f"{DOMAIN} - Unknown DI tire unit {unit_raw!r}")
+            return
+        if (
+            vehicle.tire_pressure_unit is not None
+            and vehicle.tire_pressure_unit != di_unit
+        ):
+            _LOGGER.debug(
+                f"{DOMAIN} - DI tire unit {di_unit.name} differs from the "
+                f"stored-status display unit; tire/bound values skipped"
+            )
+            return
+        for key, attr in _TIRE_BOUND_KEYS:
+            value = float_or_none(data.get(key))
+            if value is not None:
+                setattr(vehicle, attr, round(value, 1))
+        tire_time = data.get("tireTime")
+        if isinstance(tire_time, str):
+            vehicle.tire_pressure_last_updated_at = parse_datetime(
+                tire_time, vehicle.timezone or self.data_timezone
+            )
