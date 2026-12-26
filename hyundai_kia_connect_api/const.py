@@ -83,6 +83,9 @@ CCI_TOKEN_REFRESH_MARGIN_SECONDS = 360
 # Floor for the same rotation: a pathological TTL below the margin must
 # not yield a past valid_until and spin the refresh loop.
 CCI_TOKEN_ROTATION_FLOOR_SECONDS = 300
+# Automatic password logins keep at least this distance from the last login.
+# The server publishes no limit; a healthy session lasts 4 h (#1338).
+CCI_MIN_LOGIN_INTERVAL_SECONDS = 3600
 
 LENGTH_KILOMETERS = "km"
 LENGTH_MILES = "mi"

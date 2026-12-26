@@ -25,6 +25,7 @@ from .cci_fingerprint import (
 )
 from .const import (
     BRANDS,
+    CCI_MIN_LOGIN_INTERVAL_SECONDS,
     CCI_TOKEN_REFRESH_MARGIN_SECONDS,
     CCI_TOKEN_ROTATION_FLOOR_SECONDS,
     DOMAIN,
@@ -51,6 +52,8 @@ class CciAuthMixin:
     _cci_client_version: str
     _cci_client_os_version: str
     _cci_notification_provider: str
+    _cci_last_login: dt.datetime | None = None
+    _cci_refresh_error: str | None = None
 
     @property
     def CCI_DOMAIN_API_URL(self) -> str:
@@ -92,6 +95,28 @@ class CciAuthMixin:
             session_end - dt.timedelta(seconds=CCI_TOKEN_REFRESH_MARGIN_SECONDS),
         )
         return max(capped, now + dt.timedelta(seconds=CCI_TOKEN_ROTATION_FLOOR_SECONDS))
+
+    def _cci_login_done(self) -> None:
+        self._cci_last_login = dt.datetime.now(dt.UTC)
+        self._cci_refresh_error = None
+
+    def _cci_login_allowed(self) -> bool:
+        """Whether the last login is long enough ago for an automatic one."""
+        return self._cci_last_login is None or dt.datetime.now(
+            dt.UTC
+        ) - self._cci_last_login >= dt.timedelta(seconds=CCI_MIN_LOGIN_INTERVAL_SECONDS)
+
+    def _cci_raise_if_login_on_hold(self) -> None:
+        """After a failed refresh, send nothing until the next login is allowed.
+
+        kia_uvo retries every 60 s, so repeating the refresh would add requests.
+        """
+        if self._cci_refresh_error and not self._cci_login_allowed():
+            raise ServiceTemporaryUnavailable(
+                f"CCI token refresh failed ({self._cci_refresh_error}), next login "
+                f"at the earliest {CCI_MIN_LOGIN_INTERVAL_SECONDS // 60} min after "
+                "the last one"
+            )
 
     def _cci_timezone_offset(self) -> str:
         """Current UTC offset of the data timezone as '+HH:MM'."""

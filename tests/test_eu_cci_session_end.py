@@ -14,6 +14,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from hyundai_kia_connect_api.const import (
+    CCI_MIN_LOGIN_INTERVAL_SECONDS,
     CCI_TOKEN_REFRESH_MARGIN_SECONDS,
     CCI_TOKEN_ROTATION_FLOOR_SECONDS,
 )
@@ -306,3 +307,112 @@ def test_gate_codes_still_fall_back_to_legacy(mock_post, code):
     assert token.access_token == "Bearer ccs-new"
     legacy_url = mock_post.call_args_list[1].args[0]
     assert legacy_url.endswith("/domain/api/v2/auth/token-refresh")
+
+
+# ── 5. minimum interval between automatic logins ────────────────
+
+
+def _logged_in_ago(api: KiaUvoApiEU, seconds: float) -> None:
+    api._cci_last_login = dt.datetime.now(dt.UTC) - dt.timedelta(seconds=seconds)
+
+
+def test_login_starts_the_interval():
+    api = _api()
+    info = {
+        "access_token": "Bearer ccs",
+        "refresh_token": "cci-rt",
+        "valid_until": dt.datetime.now(dt.UTC) + dt.timedelta(minutes=54),
+    }
+    with (
+        patch.object(api, "_get_stamp", return_value="stamp"),
+        patch.object(api, "_get_device_id", return_value="dev-1"),
+        patch.object(api, "_get_cookies", return_value={}),
+        patch.object(api, "_set_session_language"),
+        patch.object(api, "_login_with_password", return_value=info) as mock_password,
+    ):
+        assert api._cci_login_allowed()
+        api.login("user@example.com", "MyPassword123!", pin="1234")
+        assert not api._cci_login_allowed()
+        # An explicit login is never held back.
+        api.login("user@example.com", "MyPassword123!", pin="1234")
+
+    assert mock_password.call_count == 2
+
+
+def test_failed_login_does_not_start_the_interval():
+    api = _api()
+    with (
+        patch.object(api, "_get_stamp", return_value="stamp"),
+        patch.object(api, "_get_device_id", return_value="dev-1"),
+        patch.object(api, "_get_cookies", return_value={}),
+        patch.object(api, "_set_session_language"),
+        patch.object(
+            api, "_login_with_password", side_effect=ServiceTemporaryUnavailable("502")
+        ),
+        pytest.raises(ServiceTemporaryUnavailable),
+    ):
+        api.login("user@example.com", "MyPassword123!", pin="1234")
+
+    assert api._cci_login_allowed()
+
+
+def test_session_ending_soon_after_login_refreshes_first():
+    api = _api()
+    _logged_in_ago(api, 60)
+    refreshed = _token("refreshed")
+    with (
+        patch.object(api, "_refresh_cci_token", return_value=refreshed) as mock_refresh,
+        patch.object(api, "login") as mock_login,
+    ):
+        token = _token(_jwt_ending_in(dt.timedelta(minutes=5)))
+        assert api.refresh_access_token(token) is refreshed
+
+    mock_refresh.assert_called_once_with(token)
+    mock_login.assert_not_called()
+
+
+@pytest.mark.parametrize("code", [9013, 9034])
+@patch(POST)
+def test_rejected_refresh_soon_after_login_waits(mock_post, code):
+    mock_post.return_value = _resp(400, json.dumps({"code": code, "message": "no"}))
+    api = _api()
+    _logged_in_ago(api, CCI_MIN_LOGIN_INTERVAL_SECONDS - 60)
+    with (
+        patch.object(api, "login") as mock_login,
+        pytest.raises(ServiceTemporaryUnavailable, match=f"{code}.*next login"),
+    ):
+        api.refresh_access_token(_token("opaque"))
+
+    mock_login.assert_not_called()
+
+
+@patch(POST)
+def test_retries_while_login_is_on_hold_send_nothing(mock_post):
+    mock_post.return_value = _resp(400, '{"code":9034,"message":"logged out"}')
+    api = _api()
+    _logged_in_ago(api, 60)
+    token = _token(_jwt_ending_in(dt.timedelta(minutes=5)))
+    with patch.object(api, "login", return_value=_token("fresh")) as mock_login:
+        for _ in range(3):
+            with pytest.raises(ServiceTemporaryUnavailable):
+                api.refresh_access_token(token)
+        assert mock_post.call_count == 1
+        mock_login.assert_not_called()
+
+        _logged_in_ago(api, CCI_MIN_LOGIN_INTERVAL_SECONDS + 1)
+        api.refresh_access_token(token)
+
+    assert mock_post.call_count == 1
+    mock_login.assert_called_once()
+
+
+@patch(POST)
+def test_rejected_refresh_after_interval_logs_in(mock_post):
+    mock_post.return_value = _resp(400, '{"code":9034,"message":"logged out"}')
+    api = _api()
+    _logged_in_ago(api, CCI_MIN_LOGIN_INTERVAL_SECONDS + 1)
+    new_token = _token("fresh")
+    with patch.object(api, "login", return_value=new_token) as mock_login:
+        assert api.refresh_access_token(_token("opaque")) is new_token
+
+    mock_login.assert_called_once()
