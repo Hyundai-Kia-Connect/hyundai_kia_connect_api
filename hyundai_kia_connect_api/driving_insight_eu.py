@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from .const import DOMAIN
+from .const import DOMAIN, DRIVING_INSIGHT_FEATURE
 
 if TYPE_CHECKING:
     from .Token import Token
@@ -145,8 +145,15 @@ class DrivingInsightMixin:
         if data is None:
             return
         features = data.get("supportedFeatures")
-        vehicle.driving_insight_supported_features = (
-            [f for f in features if isinstance(f, str)]
-            if isinstance(features, list)
-            else []
-        )
+        if not isinstance(features, list):
+            vehicle.driving_insight_supported_features = []
+            return
+        # Unknown wire names are logged and dropped until they land as enum
+        # members; the gate reads degrade to "feature absent" for them.
+        parsed = []
+        for feature in features:
+            try:
+                parsed.append(DRIVING_INSIGHT_FEATURE(feature))
+            except ValueError:
+                _LOGGER.debug(f"{DOMAIN} - unknown Driving Insight feature {feature!r}")
+        vehicle.driving_insight_supported_features = parsed

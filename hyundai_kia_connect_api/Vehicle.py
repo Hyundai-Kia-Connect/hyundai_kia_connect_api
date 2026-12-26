@@ -10,6 +10,7 @@ from .const import (
     CHARGING_CONNECTOR_LOCK_STATE,
     CONNECTOR_FASTENING_STATE,
     DISTANCE_UNITS,
+    DRIVING_INSIGHT_FEATURE,
     ENGINE_TYPES,
     FUEL_ECONOMY_UNITS,
     PRESSURE_UNITS,
@@ -262,7 +263,7 @@ class Vehicle:
     # (None = never read; [] = read, no features enabled).
     _ota_checked: bool = False
     _valet_failed: bool = False
-    driving_insight_supported_features: list[str] | None = None
+    driving_insight_supported_features: list[DRIVING_INSIGHT_FEATURE] | None = None
 
     # Push identity (per-vehicle level). mqtt_vehicle_id = topic infix,
     # distinct from Token.mqtt_client_id (the device-level registration id).

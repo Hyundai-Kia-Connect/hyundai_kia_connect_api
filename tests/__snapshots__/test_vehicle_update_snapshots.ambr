@@ -2280,8 +2280,8 @@
       'drive_mode': None,
       'driver_seat_location': None,
       'driving_insight_supported_features': list([
-        'TIRE_PRESSURE',
-        'TRIPS',
+        <DRIVING_INSIGHT_FEATURE.TIRE_PRESSURE: 'TIRE_PRESSURE'>,
+        <DRIVING_INSIGHT_FEATURE.TRIPS: 'TRIPS'>,
       ]),
       'dtc_count': 0,
       'dtc_descriptions': dict({
@@ -4006,8 +4006,8 @@
       'drive_mode': 'Eco',
       'driver_seat_location': None,
       'driving_insight_supported_features': list([
-        'TIRE_PRESSURE',
-        'TRIPS',
+        <DRIVING_INSIGHT_FEATURE.TIRE_PRESSURE: 'TIRE_PRESSURE'>,
+        <DRIVING_INSIGHT_FEATURE.TRIPS: 'TRIPS'>,
       ]),
       'dtc_count': None,
       'dtc_descriptions': None,
