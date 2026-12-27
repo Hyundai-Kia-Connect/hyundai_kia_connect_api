@@ -390,7 +390,12 @@ class DrivingInsightMixin:
                 _LOGGER.debug(f"{DOMAIN} - DI ev-stats row skipped: no date")
                 continue
             try:
-                parsed_date = dt.datetime.strptime(raw_date, "%Y%m%d")
+                # Same date representation the CCI driving-history parser
+                # stamps (`...replace(tzinfo=...)`), so the two daily_sources
+                # stay interoperable when a car answers both.
+                parsed_date = dt.datetime.strptime(raw_date, "%Y%m%d").replace(
+                    tzinfo=self.data_timezone
+                )
             except (TypeError, ValueError):
                 _LOGGER.debug(
                     f"{DOMAIN} - DI ev-stats row skipped: bad date {raw_date!r}"
