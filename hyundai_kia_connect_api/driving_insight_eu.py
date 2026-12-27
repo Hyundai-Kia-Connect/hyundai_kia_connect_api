@@ -357,7 +357,7 @@ class DrivingInsightMixin:
         kWh x km/kWh. Consumes the EV_ENERGY_USAGE feature flag.
         """
         features = vehicle.driving_insight_supported_features or []
-        if "EV_ENERGY_USAGE" not in features:
+        if DRIVING_INSIGHT_FEATURE.EV_ENERGY_USAGE not in features:
             return
         data = self._di_request(
             token, vehicle, f"/drive-history/ev-stats?vin={vehicle.VIN}"
