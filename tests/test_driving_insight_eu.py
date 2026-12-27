@@ -224,25 +224,52 @@ def test_di_trips_fill_month_and_day_info():
     assert "odometer" in requested
 
 
-def test_di_trips_skip_day_read_when_same_day():
+def test_di_trips_skip_day_read_when_same_day_count_matches():
     api = _api()
     vehicle = _vehicle_with_features("TRIPS")
     vehicle.day_trip_info = DayTripInfo(
         yyyymmdd="20261124",
         summary=TripInfo(drive_time=1),
-        trip_list=[],
+        trip_list=[TripInfo(drive_time=4)],
     )
     token = _token()
     token.di_access_token = "DI"
     token.di_token_valid_until = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
+    days = _days_body()
+    days["data"]["tripDays"]["trips"].append({"day": 24, "tripCnt": 1})
     with patch(
         "hyundai_kia_connect_api.driving_insight_eu.requests.get",
-        MagicMock(side_effect=_answered(_days_body())),
+        MagicMock(side_effect=_answered(days)),
     ) as get:
         api._update_di_trips(token, vehicle)
     requested = " ".join(str(c.args[0]) for c in get.call_args_list)
     assert "drive-history/trip?" not in requested
     assert vehicle.month_trip_info is not None  # month still fills
+
+
+def test_di_trips_refetch_day_read_when_count_grows():
+    """Same day, more trips uploaded than the cached read holds: the day
+    read refreshes (cdnninja, #1641) — a day-keyed skip would freeze the
+    day's list until midnight."""
+    api = _api()
+    vehicle = _vehicle_with_features("TRIPS")
+    vehicle.day_trip_info = DayTripInfo(
+        yyyymmdd="20261124",
+        summary=TripInfo(drive_time=1),
+        trip_list=[TripInfo(drive_time=4)],
+    )
+    token = _token()
+    token.di_access_token = "DI"
+    token.di_token_valid_until = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
+    days = _days_body()
+    days["data"]["tripDays"]["trips"].append({"day": 24, "tripCnt": 2})
+    with patch(
+        "hyundai_kia_connect_api.driving_insight_eu.requests.get",
+        MagicMock(side_effect=_answered(days)),
+    ) as get:
+        api._update_di_trips(token, vehicle)
+    requested = " ".join(str(c.args[0]) for c in get.call_args_list)
+    assert "drive-history/trip?" in requested
 
 
 def test_di_trip_parses_iso_capture_timestamps():

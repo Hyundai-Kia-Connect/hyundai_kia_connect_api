@@ -300,10 +300,24 @@ class DrivingInsightMixin:
         recent_day = days.get("recentTripDate")
         if not isinstance(recent_day, str):
             return
-        # The per-trip list changes on the car's side, not per poll.
+        # The per-trip list grows as the car uploads its day's trips, so
+        # the day read refreshes when the freshly reported count for that
+        # day exceeds what the cached read holds; on an equal count the
+        # per-trip list is settled for the day.
+        today_count = None
+        for day_entry in (trip_days or {}).get("trips") or []:
+            if (
+                isinstance(day_entry, dict)
+                and f"{month}{int(day_entry.get('day', 0)):02d}" == recent_day
+            ):
+                today_count = day_entry.get("tripCnt")
         if (
             vehicle.day_trip_info is not None
             and vehicle.day_trip_info.yyyymmdd == recent_day
+            and (
+                today_count is None
+                or today_count == len(vehicle.day_trip_info.trip_list or [])
+            )
         ):
             return
         day_data = self._di_request(

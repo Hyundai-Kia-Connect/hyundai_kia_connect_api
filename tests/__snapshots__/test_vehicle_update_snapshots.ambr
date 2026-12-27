@@ -4578,8 +4578,9 @@
         <DRIVING_INSIGHT_FEATURE.TIRE_PRESSURE: 'TIRE_PRESSURE'>,
         <DRIVING_INSIGHT_FEATURE.TRIPS: 'TRIPS'>,
       ]),
-      'dtc_count': None,
-      'dtc_descriptions': None,
+      'dtc_count': 8,
+      'dtc_descriptions': dict({
+      }),
       'enabled': True,
       'engine_is_running': 0,
       'engine_type': 'ENGINE_TYPES.PHEV',

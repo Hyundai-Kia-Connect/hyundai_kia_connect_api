@@ -480,7 +480,14 @@
             }
         },
         "GET /gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns": {
-            "body": "$fixture:updates/responses/eu_hyundai_gspa_breakdowns.json"
+            "body": {
+                "data": "$fixture:updates/responses/eu_hyundai_gspa_breakdowns.json",
+                "metaInfo": {
+                    "retCode": "S",
+                    "resCode": "200-000",
+                    "message": "Success"
+                }
+            }
         },
         "GET /gspa/v1/valet/vehicles/VEHICLE-1/status": {
             "body": "$fixture:updates/responses/eu_hyundai_gspa_valet_status.json"
