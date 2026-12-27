@@ -100,6 +100,9 @@ class VehicleSupports:
     ota_progress: bool | None = None
     # vehicle.ota.scheduleupdate protocol
     schedule_update: bool | None = None
+    # VehicleManager.update_sw_update_info (the owner-portal catalog
+    # read). True where the region impl carries a portal brand code.
+    sw_update_info: bool | None = None
     # Option 1 = the backend applies a caller-supplied remote-climate
     # duration; 0 = not offered; None = absent, unread or unparsable.
     climate_duration_setting: bool | None = None

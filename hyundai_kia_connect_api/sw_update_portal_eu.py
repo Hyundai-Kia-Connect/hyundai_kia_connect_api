@@ -5,7 +5,7 @@ update.hyundai.com and update.kia.com owner pages (no authentication;
 works without a subscription). It tracks ccNC pendrive updates only —
 the ECU/OTA wire fields (``needUpdate``, ota-updates) are a separate
 surface. Brand codes HM (Hyundai) and KM (Kia) are live-verified
-2026-12-24; Genesis has none and skips.
+2026-12-24, GN (Genesis) 2026-12-25 — all on the shared host.
 """
 
 from __future__ import annotations
