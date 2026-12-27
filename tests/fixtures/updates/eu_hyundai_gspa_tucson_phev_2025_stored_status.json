@@ -485,13 +485,6 @@
         "GET /gspa/v1/valet/vehicles/VEHICLE-1/status": {
             "body": "$fixture:updates/responses/eu_hyundai_gspa_valet_status.json"
         },
-        "POST /auth/v1/token-exchange": {
-            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_token_exchange.json"
-        },
-        "GET /v0100/vehicle/TESTVIN0000000001": {
-            "status": 503,
-            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_vehicle_info_tucson.json"
-        },
         "GET /gspa/v1/driving-info/vehicles/VEHICLE-1": {
             "status": 503,
             "body": null
@@ -506,6 +499,12 @@
         "GET /gspa/v1/mru/vehicles/VEHICLE-1/ota-updates": {
             "status": 503,
             "body": null
+        },
+        "POST /auth/v1/token-exchange": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_token_exchange.json"
+        },
+        "GET /v0100/vehicle/TESTVIN0000000001": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_vehicle_info_tucson.json"
         },
         "GET /v0100/drive-history/trip/days/recent": {
             "body": "$fixture:updates/responses/eu_hyundai_gspa_di_trip_days_tucson.json"

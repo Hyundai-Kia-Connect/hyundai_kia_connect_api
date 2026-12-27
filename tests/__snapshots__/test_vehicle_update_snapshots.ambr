@@ -2257,6 +2257,11 @@
       dict({
         'json': None,
         'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/drive-history/trip/days/recent?vin=TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
         'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
@@ -3994,6 +3999,16 @@
       dict({
         'json': None,
         'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/drive-history/trip/days/recent?vin=TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/drive-history/trip?date=20261120&vin=TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
         'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns',
       }),
     ]),
@@ -4024,7 +4039,35 @@
       'ccu_ccs2_protocol_support': 1,
       'daily_stats': list([
       ]),
-      'day_trip_info': None,
+      'day_trip_info': dict({
+        'summary': dict({
+          'avg_speed': None,
+          'distance': 66.5,
+          'drive_time': 128,
+          'end_hhmmss': None,
+          'excessive_speed_count': None,
+          'hard_braking_count': None,
+          'hhmmss': None,
+          'idle_time': None,
+          'max_speed': None,
+          'rapid_acceleration_count': None,
+        }),
+        'trip_list': list([
+          dict({
+            'avg_speed': 46.0,
+            'distance': 66.5,
+            'drive_time': 128,
+            'end_hhmmss': '171247',
+            'excessive_speed_count': None,
+            'hard_braking_count': None,
+            'hhmmss': '150407',
+            'idle_time': 38,
+            'max_speed': 137.0,
+            'rapid_acceleration_count': None,
+          }),
+        ]),
+        'yyyymmdd': '20261120',
+      }),
       'defrost_is_on': False,
       'drive_mode': 'Eco',
       'driver_seat_location': None,
@@ -4151,7 +4194,132 @@
       'maintenance_report_systems': None,
       'map_version': 'EUR.18.43.57.011.933.0',
       'model': None,
-      'month_trip_info': None,
+      'month_trip_info': dict({
+        'day_list': list([
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261101',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261102',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261103',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261104',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261105',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261106',
+          }),
+          dict({
+            'trip_count': 1,
+            'yyyymmdd': '20261107',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261108',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261109',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261110',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261111',
+          }),
+          dict({
+            'trip_count': 6,
+            'yyyymmdd': '20261112',
+          }),
+          dict({
+            'trip_count': 1,
+            'yyyymmdd': '20261113',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261114',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261115',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261116',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261117',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261118',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261119',
+          }),
+          dict({
+            'trip_count': 1,
+            'yyyymmdd': '20261120',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261121',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261122',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261123',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261124',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261125',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261126',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261127',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261128',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261129',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261130',
+          }),
+        ]),
+        'summary': None,
+        'yyyymm': '202611',
+      }),
       'mqtt_vehicle_id': None,
       'name': None,
       'next_service_distance': None,
@@ -4258,6 +4426,16 @@
       dict({
         'json': None,
         'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/driving-info/vehicles/VEHICLE-1',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/driving-history/vehicles/VEHICLE-1',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
         'url': 'https://gspa-ccs-eu.hyundai.com/gspa/v1/device-info/vehicles/VEHICLE-1/software-version',
       }),
       dict({
@@ -4279,6 +4457,21 @@
         'json': None,
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/vehicle/TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/tire/bound?vin=TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/drive-history/trip/days/recent?vin=TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-hyundai-eu/v0100/drive-history/trip?date=20261115&vin=TESTVIN0000000001',
       }),
       dict({
         'json': None,
@@ -4313,17 +4506,83 @@
       'ccu_ccs2_protocol_support': 2,
       'daily_stats': list([
       ]),
-      'day_trip_info': None,
+      'day_trip_info': dict({
+        'summary': dict({
+          'avg_speed': None,
+          'distance': 57.400146484375,
+          'drive_time': 64,
+          'end_hhmmss': None,
+          'excessive_speed_count': None,
+          'hard_braking_count': None,
+          'hhmmss': None,
+          'idle_time': None,
+          'max_speed': None,
+          'rapid_acceleration_count': None,
+        }),
+        'trip_list': list([
+          dict({
+            'avg_speed': 32.0,
+            'distance': 2.0,
+            'drive_time': 4,
+            'end_hhmmss': '130246',
+            'excessive_speed_count': None,
+            'hard_braking_count': None,
+            'hhmmss': '125838',
+            'idle_time': 0,
+            'max_speed': 68.0,
+            'rapid_acceleration_count': None,
+          }),
+          dict({
+            'avg_speed': 73.0,
+            'distance': 26.300048828125,
+            'drive_time': 24,
+            'end_hhmmss': '123632',
+            'excessive_speed_count': None,
+            'hard_braking_count': None,
+            'hhmmss': '121220',
+            'idle_time': 1,
+            'max_speed': 127.0,
+            'rapid_acceleration_count': None,
+          }),
+          dict({
+            'avg_speed': 52.0,
+            'distance': 29.10009765625,
+            'drive_time': 35,
+            'end_hhmmss': '121053',
+            'excessive_speed_count': None,
+            'hard_braking_count': None,
+            'hhmmss': '113454',
+            'idle_time': 0,
+            'max_speed': 132.0,
+            'rapid_acceleration_count': None,
+          }),
+          dict({
+            'avg_speed': 1.0,
+            'distance': 0.0,
+            'drive_time': 0,
+            'end_hhmmss': '112102',
+            'excessive_speed_count': None,
+            'hard_braking_count': None,
+            'hhmmss': '112051',
+            'idle_time': 0,
+            'max_speed': 3.0,
+            'rapid_acceleration_count': None,
+          }),
+        ]),
+        'yyyymmdd': '20261115',
+      }),
       'defrost_is_on': False,
       'drive_mode': 'Eco',
       'driver_seat_location': None,
-      'driving_insight_supported_features': None,
-      'dtc_count': 0,
-      'dtc_descriptions': dict({
-      }),
+      'driving_insight_supported_features': list([
+        <DRIVING_INSIGHT_FEATURE.TIRE_PRESSURE: 'TIRE_PRESSURE'>,
+        <DRIVING_INSIGHT_FEATURE.TRIPS: 'TRIPS'>,
+      ]),
+      'dtc_count': None,
+      'dtc_descriptions': None,
       'enabled': True,
       'engine_is_running': 0,
-      'engine_type': 'ENGINE_TYPES.ICE',
+      'engine_type': 'ENGINE_TYPES.PHEV',
       'ev_battery_capacity': None,
       'ev_battery_chiller_rpm': None,
       'ev_battery_heating_state': None,
@@ -4454,7 +4713,132 @@
       'maintenance_report_systems': None,
       'map_version': None,
       'model': None,
-      'month_trip_info': None,
+      'month_trip_info': dict({
+        'day_list': list([
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261101',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261102',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261103',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261104',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261105',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261106',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261107',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261108',
+          }),
+          dict({
+            'trip_count': 5,
+            'yyyymmdd': '20261109',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261110',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261111',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261112',
+          }),
+          dict({
+            'trip_count': 5,
+            'yyyymmdd': '20261113',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261114',
+          }),
+          dict({
+            'trip_count': 4,
+            'yyyymmdd': '20261115',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261116',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261117',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261118',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261119',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261120',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261121',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261122',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261123',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261124',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261125',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261126',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261127',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261128',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261129',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261130',
+          }),
+        ]),
+        'summary': None,
+        'yyyymm': '202611',
+      }),
       'mqtt_vehicle_id': None,
       'name': None,
       'next_service_distance': None,
@@ -4514,17 +4898,17 @@
       'sw_update_target': None,
       'timezone': 'UTC+01:00',
       'tire_pressure_all_warning_is_on': False,
-      'tire_pressure_front_left': None,
+      'tire_pressure_front_left': 2.3,
       'tire_pressure_front_left_unit': 'bar',
       'tire_pressure_front_left_warning_is_on': False,
-      'tire_pressure_front_right': None,
+      'tire_pressure_front_right': 2.2,
       'tire_pressure_front_right_unit': 'bar',
       'tire_pressure_front_right_warning_is_on': False,
-      'tire_pressure_last_updated_at': None,
-      'tire_pressure_rear_left': None,
+      'tire_pressure_last_updated_at': '2026-11-15T11:00:00+00:00',
+      'tire_pressure_rear_left': 2.3,
       'tire_pressure_rear_left_unit': 'bar',
       'tire_pressure_rear_left_warning_is_on': False,
-      'tire_pressure_rear_right': None,
+      'tire_pressure_rear_right': 2.3,
       'tire_pressure_rear_right_unit': 'bar',
       'tire_pressure_rear_right_warning_is_on': False,
       'tire_pressure_unit': <PressureUnit.BAR: 2>,
@@ -12987,6 +13371,16 @@
         'method': 'GET',
         'url': 'https://apigw-eu.hmg-corp.io/di-kia-eu/v0100/vehicle/TESTVIN0000000001',
       }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-kia-eu/v0100/drive-history/trip/days/recent?vin=TESTVIN0000000001',
+      }),
+      dict({
+        'json': None,
+        'method': 'GET',
+        'url': 'https://apigw-eu.hmg-corp.io/di-kia-eu/v0100/drive-history/trip?date=20261124&vin=TESTVIN0000000001',
+      }),
     ]),
     'vehicle': dict({
       'VIN': 'TESTVIN0000000001',
@@ -13019,7 +13413,9 @@
       'defrost_is_on': False,
       'drive_mode': 'Normal',
       'driver_seat_location': None,
-      'driving_insight_supported_features': None,
+      'driving_insight_supported_features': list([
+        <DRIVING_INSIGHT_FEATURE.TRIPS: 'TRIPS'>,
+      ]),
       'dtc_count': None,
       'dtc_descriptions': None,
       'enabled': True,
@@ -13139,7 +13535,132 @@
       'maintenance_report_systems': None,
       'map_version': 'EUR.18.47.47.400.941.0',
       'model': None,
-      'month_trip_info': None,
+      'month_trip_info': dict({
+        'day_list': list([
+          dict({
+            'trip_count': 5,
+            'yyyymmdd': '20261101',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261102',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261103',
+          }),
+          dict({
+            'trip_count': 6,
+            'yyyymmdd': '20261104',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261105',
+          }),
+          dict({
+            'trip_count': 1,
+            'yyyymmdd': '20261106',
+          }),
+          dict({
+            'trip_count': 6,
+            'yyyymmdd': '20261107',
+          }),
+          dict({
+            'trip_count': 4,
+            'yyyymmdd': '20261108',
+          }),
+          dict({
+            'trip_count': 5,
+            'yyyymmdd': '20261109',
+          }),
+          dict({
+            'trip_count': 7,
+            'yyyymmdd': '20261110',
+          }),
+          dict({
+            'trip_count': 7,
+            'yyyymmdd': '20261111',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261112',
+          }),
+          dict({
+            'trip_count': 4,
+            'yyyymmdd': '20261113',
+          }),
+          dict({
+            'trip_count': 3,
+            'yyyymmdd': '20261114',
+          }),
+          dict({
+            'trip_count': 5,
+            'yyyymmdd': '20261115',
+          }),
+          dict({
+            'trip_count': 9,
+            'yyyymmdd': '20261116',
+          }),
+          dict({
+            'trip_count': 4,
+            'yyyymmdd': '20261117',
+          }),
+          dict({
+            'trip_count': 8,
+            'yyyymmdd': '20261118',
+          }),
+          dict({
+            'trip_count': 3,
+            'yyyymmdd': '20261119',
+          }),
+          dict({
+            'trip_count': 9,
+            'yyyymmdd': '20261120',
+          }),
+          dict({
+            'trip_count': 3,
+            'yyyymmdd': '20261121',
+          }),
+          dict({
+            'trip_count': 4,
+            'yyyymmdd': '20261122',
+          }),
+          dict({
+            'trip_count': 5,
+            'yyyymmdd': '20261123',
+          }),
+          dict({
+            'trip_count': 2,
+            'yyyymmdd': '20261124',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261125',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261126',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261127',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261128',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261129',
+          }),
+          dict({
+            'trip_count': 0,
+            'yyyymmdd': '20261130',
+          }),
+        ]),
+        'summary': None,
+        'yyyymm': '202611',
+      }),
       'mqtt_vehicle_id': None,
       'name': None,
       'next_service_distance': None,
