@@ -221,6 +221,96 @@
     ]),
   })
 # ---
+# name: test_ca_kia_charge_limits_by_generation[G1]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'tsoc': list([
+            dict({
+              'level': 90,
+              'plugType': 0,
+            }),
+            dict({
+              'level': 80,
+              'plugType': 1,
+            }),
+          ]),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/evc/setsoc',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_kia_charge_limits_by_generation[G3]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'targetSOClist': list([
+            dict({
+              'plugType': 0,
+              'targetSOClevel': 90,
+            }),
+            dict({
+              'plugType': 1,
+              'targetSOClevel': 80,
+            }),
+          ]),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/ev/reserv/socset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_kia_charge_limits_by_generation[None]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'tsoc': list([
+            dict({
+              'level': 90,
+              'plugType': 0,
+            }),
+            dict({
+              'level': 80,
+              'plugType': 1,
+            }),
+          ]),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/evc/setsoc',
+      }),
+    ]),
+  })
+# ---
 # name: test_ca_schedule_charge_payload[disable_keeps_window]
   dict({
     'requests': list([
