@@ -22,8 +22,19 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from .const import DOMAIN, DRIVING_INSIGHT_FEATURE, PressureUnit
+from .const import (
+    DISTANCE_UNITS,
+    DOMAIN,
+    DRIVING_INSIGHT_FEATURE,
+    PressureUnit,
+)
 from .utils import float_or_none, parse_datetime
+from .Vehicle import (
+    DayTripCounts,
+    DayTripInfo,
+    MonthTripInfo,
+    TripInfo,
+)
 
 if TYPE_CHECKING:
     from .Token import Token
@@ -41,6 +52,31 @@ _TIRE_BOUND_KEYS = (
     ("firstRl", "tire_pressure_rear_left"),
     ("firstRr", "tire_pressure_rear_right"),
 )
+
+
+def _hhmmss(value: Any) -> str | None:
+    """Time-of-day from an ignOnTime/ignOffTime: the live ISO-8601 form
+    ("2026-11-20T15:04:07+01:00") or the legacy compact 14-digit one."""
+    if isinstance(value, str) and len(value) >= 19 and value[10] in ("T", " "):
+        return value[11:13] + value[14:16] + value[17:19]
+    if isinstance(value, str) and len(value) == 14:
+        return value[8:14]
+    return None
+
+
+def _di_trip(entry: dict[str, Any]) -> TripInfo:
+    """One DI trip content entry -> TripInfo (times in minutes, distance km)."""
+    ign_on = entry.get("ignOnTime")
+    ign_off = entry.get("ignOffTime")
+    return TripInfo(
+        hhmmss=_hhmmss(ign_on),
+        drive_time=entry.get("drvTime"),
+        idle_time=entry.get("idleTime"),
+        distance=entry.get("drvDist"),
+        avg_speed=entry.get("avgSpeed"),
+        max_speed=entry.get("maxSpeed"),
+        end_hhmmss=_hhmmss(ign_off),
+    )
 
 
 class DrivingInsightMixin:
@@ -154,6 +190,10 @@ class DrivingInsightMixin:
             self._apply_di_tire_bound(token, vehicle)
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - DI tire/bound read failed")
+        try:
+            self._update_di_trips(token, vehicle)
+        except Exception:
+            _LOGGER.debug(f"{DOMAIN} - DI trips update failed")
 
     def get_di_vehicle_info(self, token: Token, vehicle: Vehicle) -> None:
         """GET /vehicle/{vin}; caches supportedFeatures on the vehicle."""
@@ -216,3 +256,87 @@ class DrivingInsightMixin:
             vehicle.tire_pressure_last_updated_at = parse_datetime(
                 tire_time, vehicle.timezone or self.data_timezone
             )
+
+    def _update_di_trips(self, token: Token, vehicle: Vehicle) -> None:
+        """Trip reads gated by the DI TRIPS feature.
+
+        month_trip_info from trip/days/recent (per-day counts; the DI
+        month shape carries no aggregate summary), day_trip_info from
+        drive-history/trip?date= recentTripDate, and the DI odometer
+        fills only when the stored-status carried none. On long trips
+        the reported ignOnTime can be the upload time rather than the
+        real start (#1319), same caveat as the legacy drvhistory fields.
+        """
+        features = vehicle.driving_insight_supported_features or []
+        if DRIVING_INSIGHT_FEATURE.TRIPS not in features:
+            return
+        days = self._di_request(
+            token, vehicle, f"/drive-history/trip/days/recent?vin={vehicle.VIN}"
+        )
+        if not days:
+            return
+        trip_days = days.get("tripDays")
+        if isinstance(trip_days, dict) and isinstance(trip_days.get("month"), str):
+            month = trip_days["month"]
+            vehicle.month_trip_info = MonthTripInfo(
+                yyyymm=month,
+                day_list=[
+                    DayTripCounts(
+                        yyyymmdd=f"{month}{int(day_entry.get('day', 0)):02d}",
+                        trip_count=day_entry.get("tripCnt"),
+                    )
+                    for day_entry in trip_days.get("trips") or []
+                    if isinstance(day_entry, dict)
+                ],
+            )
+        if vehicle.odometer is None:
+            # The DI odometer fills only when the stored-status carried none.
+            odometer_data = self._di_request(
+                token, vehicle, f"/drive-history/odometer?vin={vehicle.VIN}"
+            )
+            odometer_value = float_or_none((odometer_data or {}).get("value"))
+            if odometer_value is not None:
+                vehicle.odometer = (odometer_value, DISTANCE_UNITS[1])
+        recent_day = days.get("recentTripDate")
+        if not isinstance(recent_day, str):
+            return
+        # The per-trip list grows as the car uploads its day's trips, so
+        # the day read refreshes when the freshly reported count for that
+        # day exceeds what the cached read holds; on an equal count the
+        # per-trip list is settled for the day.
+        today_count = None
+        for day_entry in (trip_days or {}).get("trips") or []:
+            if (
+                isinstance(day_entry, dict)
+                and f"{month}{int(day_entry.get('day', 0)):02d}" == recent_day
+            ):
+                today_count = day_entry.get("tripCnt")
+        if (
+            vehicle.day_trip_info is not None
+            and vehicle.day_trip_info.yyyymmdd == recent_day
+            and (
+                today_count is None
+                or today_count == len(vehicle.day_trip_info.trip_list or [])
+            )
+        ):
+            return
+        day_data = self._di_request(
+            token,
+            vehicle,
+            # Kia PV5 answers HTTP 500 / 500000 without vin (fellek, #1909).
+            f"/drive-history/trip?date={recent_day}&vin={vehicle.VIN}",
+        )
+        if not day_data:
+            return
+        summary = day_data.get("summary")
+        trips = day_data.get("content")
+        if not isinstance(summary, dict) or not isinstance(trips, list):
+            return
+        vehicle.day_trip_info = DayTripInfo(
+            yyyymmdd=recent_day,
+            summary=TripInfo(
+                drive_time=summary.get("totalDrvTime"),
+                distance=summary.get("totalDrvDist"),
+            ),
+            trip_list=[_di_trip(entry) for entry in trips if isinstance(entry, dict)],
+        )
