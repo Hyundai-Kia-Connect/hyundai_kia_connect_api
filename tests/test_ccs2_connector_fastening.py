@@ -4,10 +4,11 @@ Both CCS2 parsers (ApiImplType1 legacy path and GspaApiEU CCI path) read
 the same wire block. State 1 proves the cable is in; on Kia 0 is ambiguous —
 unplugged vs plugged while the car only locks the connector during a
 session (Hyundai-Kia-Connect/kia_uvo#2069) — so the plug sensor reads
-True only for state 1 and stays unknown otherwise, except for Hyundai
-EU legacy statuses that omit Green.ChargingConnector entirely: there
-Fastening 0 tracks the cable (Tucson PHEV, #1613). Unknown or unexpected
-raw values must not raise.
+True only for state 1 and stays unknown otherwise, except where
+Fastening 0 tracks the cable: Hyundai EU legacy statuses that omit
+Green.ChargingConnector (Tucson PHEV, #1613), and EU statuses that omit
+both that block and Charging.State (Hyundai-Kia-Connect/kia_uvo#2176).
+Unknown or unexpected raw values must not raise.
 """
 
 import pytest
@@ -15,6 +16,7 @@ import pytest
 from hyundai_kia_connect_api.ApiImplType1 import ApiImplType1
 from hyundai_kia_connect_api.const import CONNECTOR_FASTENING_STATE
 from hyundai_kia_connect_api.KiaCciApiEU import KiaCciApiEU
+from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
 from hyundai_kia_connect_api.Vehicle import Vehicle
 from tests.fixture_helpers import load_fixture
 
@@ -128,3 +130,27 @@ class TestHyundaiLegacyNoLockBlock:  # trio gated to Hyundai, see module docstri
         vehicle = Vehicle(id="test-id")
         _type1_api_of_brand(2)._update_vehicle_properties_ccs2(vehicle, state)
         assert vehicle.ev_battery_is_plugged_in is False
+
+
+@pytest.mark.parametrize(
+    "api",
+    [KiaUvoApiEU(1, 1, "en"), KiaCciApiEU(9, 1, "en")],
+    ids=["legacy", "cci"],
+)
+class TestEuKiaWithoutChargingState:
+    """Kia EU: Fastening 0 reads unplugged only without Charging.State."""
+
+    def test_absent_charging_state_reads_unplugged(self, api, state, vehicle):
+        api._update_vehicle_properties_ccs2(vehicle, state)
+        assert vehicle.ev_battery_is_plugged_in is False
+
+    def test_reported_charging_state_stays_unknown(self, api, state, vehicle):
+        # EV6 plugged in with no session started (#1495).
+        state["Green"]["ChargingInformation"]["Charging"]["State"] = 0
+        api._update_vehicle_properties_ccs2(vehicle, state)
+        assert vehicle.ev_battery_is_plugged_in is None
+
+    def test_non_idle_lock_stays_unknown(self, api, state, vehicle):
+        state["Green"]["ChargingConnector"] = {"LockState": 1}
+        api._update_vehicle_properties_ccs2(vehicle, state)
+        assert vehicle.ev_battery_is_plugged_in is None

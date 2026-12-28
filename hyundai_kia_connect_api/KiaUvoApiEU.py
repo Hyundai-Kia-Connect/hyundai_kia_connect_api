@@ -31,6 +31,7 @@ from .const import (
     BRAND_KIA,
     BRANDS,
     CHARGE_PORT_ACTION,
+    CONNECTOR_FASTENING_STATE,
     DOMAIN,
     ENGINE_TYPES,
     EU_LEGACY_SPA_APPS,
@@ -589,6 +590,22 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         state = response["resMsg"]["state"]["Vehicle"]
         self._update_vehicle_properties_ccs2(vehicle, state)
         self._set_cached_location_park(token, vehicle)
+
+    def _update_vehicle_properties_ccs2(
+        self, vehicle: Vehicle, state: dict[str, Any]
+    ) -> None:
+        super()._update_vehicle_properties_ccs2(vehicle, state)
+        # Fastening 0 is ambiguous only on cars that report Charging.State
+        # (#1495); without it, it tracks the cable
+        # (Hyundai-Kia-Connect/kia_uvo#2176).
+        if (
+            vehicle.ev_connector_fastening_state
+            is CONNECTOR_FASTENING_STATE.DISCONNECTED
+            and get_child_value(state, "Green.ChargingConnector.LockState") is None
+            and get_child_value(state, "Green.ChargingInformation.Charging.State")
+            is None
+        ):
+            vehicle.ev_battery_is_plugged_in = False
 
     def _update_vehicle_properties(
         self, vehicle: Vehicle, state: dict[str, Any]

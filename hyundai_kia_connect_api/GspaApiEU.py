@@ -2107,6 +2107,17 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             # Fastening 0 means the cable is out only when the connector
             # lock reports idle; locked-idle plugs read 0 too (#2099).
             vehicle.ev_battery_is_plugged_in = False
+        elif (
+            vehicle.ev_connector_fastening_state
+            is CONNECTOR_FASTENING_STATE.DISCONNECTED
+            and lock_raw is None
+            and get_child_value(state, "Green.ChargingInformation.Charging.State")
+            is None
+        ):
+            # Fastening 0 is ambiguous only on cars that report
+            # Charging.State (#1495); without it, it tracks the cable
+            # (Hyundai-Kia-Connect/kia_uvo#2176).
+            vehicle.ev_battery_is_plugged_in = False
         else:
             vehicle.ev_battery_is_plugged_in = None
         charging_door_state = get_child_value(state, "Green.ChargingDoor.State")
