@@ -1,3 +1,4 @@
+import copy
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -7,12 +8,14 @@ from hyundai_kia_connect_api.const import SEAT_LOCATION
 from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
 from hyundai_kia_connect_api.GenesisCciApiEU import GenesisCciApiEU
 from hyundai_kia_connect_api.HyundaiCciApiEU import HyundaiCciApiEU
+from hyundai_kia_connect_api.KiaCciApiEU import KiaCciApiEU
 from hyundai_kia_connect_api.KiaUvoApiAU import KiaUvoApiAU
 from hyundai_kia_connect_api.KiaUvoApiEU import KiaUvoApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
 from hyundai_kia_connect_api.VehicleManager import VehicleManager
 from tests.fixture_helpers import load_fixture
+from tests.test_ccs2_vehicle_properties import CCS2_FIXTURE_FILES
 
 
 def _token() -> Token:
@@ -206,6 +209,71 @@ def test_gspa_profile_legacy_read_and_duration() -> None:
     assert session.get.call_args.kwargs["headers"]["ccsp-device-id"] == "legacy-id"
     # The Santa Fe capture has no clmtCtrlOption key: the flag stays None.
     assert vehicle.supports.climate_duration_setting is None
+
+
+def _cci_vehicle_from_profile(
+    impl: HyundaiCciApiEU | KiaCciApiEU, side: str | None
+) -> Vehicle:
+    """Read the Santa Fe profile capture with drvSeatLoc set to ``side``."""
+    body = copy.deepcopy(
+        load_fixture("updates/responses/eu_hyundai_gspa_santa_fe_2026_hev_profile.json")
+    )
+    option = body["resMsg"]["vinInfo"][0]["option"]
+    if side is None:
+        del option["drvSeatLoc"]
+    else:
+        option["drvSeatLoc"] = side
+    vehicle = Vehicle(id="VEHICLE-1", ccu_ccs2_protocol_support=1)
+    with patch.object(impl, "session") as session:
+        session.post.return_value = MagicMock(
+            status_code=200, json=lambda: {"resMsg": {"deviceId": "legacy-id"}}
+        )
+        session.get.return_value = MagicMock(status_code=200, json=lambda: body)
+        impl.update_vehicle_profile(_token(), vehicle)
+    return vehicle
+
+
+@pytest.mark.parametrize(
+    "impl",
+    [HyundaiCciApiEU(9, 2, "en"), KiaCciApiEU(9, 1, "en")],
+    ids=["hyundai", "kia"],
+)
+@pytest.mark.parametrize(
+    ("side", "expected"),
+    [
+        ("L", SEAT_LOCATION.LEFT),
+        ("R", SEAT_LOCATION.RIGHT),
+        ("X", None),
+        (None, None),
+    ],
+)
+def test_gspa_profile_driver_seat_location(
+    impl: HyundaiCciApiEU | KiaCciApiEU,
+    side: str | None,
+    expected: SEAT_LOCATION | None,
+) -> None:
+    assert _cci_vehicle_from_profile(impl, side).driver_seat_location is expected
+
+
+@pytest.mark.parametrize(("side", "driver_is_left"), [("L", True), ("R", False)])
+def test_gspa_profile_side_maps_status(side: str, driver_is_left: bool) -> None:
+    impl = HyundaiCciApiEU(region=9, brand=2, language="en")
+    vehicle = _cci_vehicle_from_profile(impl, side)
+    state = copy.deepcopy(load_fixture(CCS2_FIXTURE_FILES[0]))
+    state["Cabin"]["Window"]["Row1"] = {
+        "Driver": {"Open": 1, "OpenLevel": 0},
+        "Passenger": {"Open": 0, "OpenLevel": 0},
+    }
+    state["Cabin"]["Window"]["Row2"] = {
+        "Left": {"Open": 1, "OpenLevel": 0},
+        "Right": {"Open": 0, "OpenLevel": 0},
+    }
+    impl._update_vehicle_properties_ccs2(vehicle, state)
+    assert vehicle.front_left_window_is_open is driver_is_left
+    assert vehicle.front_right_window_is_open is not driver_is_left
+    # Row2 is keyed by physical side, so it never follows the driver.
+    assert vehicle.back_left_window_is_open is True
+    assert vehicle.back_right_window_is_open is False
 
 
 def test_gspa_profile_http_error_raises() -> None:

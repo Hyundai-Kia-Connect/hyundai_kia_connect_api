@@ -736,7 +736,7 @@ class ApiImpl:
         """Return the driver seat location for drvSeatLoc payloads.
 
         "L" for LHD (left-hand drive), "R" for RHD (right-hand drive).
-        ``vehicle.driver_seat_location`` from the Type1 profile wins when
+        ``vehicle.driver_seat_location`` from the vehicle profile wins when
         it is set. Otherwise the value comes from the odometer unit:
         mile-based markets (UK, Ireland) are RHD, kilometre-based markets
         are LHD.
