@@ -58,6 +58,7 @@ from .const import (
     ORDER_STATUS,
     PRESSURE_SCALES,
     SEAT_LOCATION,
+    SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
     USER_AGENT_OK_HTTP,
@@ -1533,8 +1534,9 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             self._update_vehicle_gspa_location(token, vehicle)
 
     def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
-        """Legacy-SPA vehicle profile on ccapi:8080 — the only clmtCtrlOption
-        source. Authenticated with a legacy app identity (pre-CCI stamp +
+        """Legacy-SPA vehicle profile on ccapi:8080 — the source of
+        clmtCtrlOption and drvSeatLoc.
+        Authenticated with a legacy app identity (pre-CCI stamp +
         lazily registered legacy-SPA device id; the CCI uuid is unknown to
         ccapi:8080) and the CCS token from the login exchange. Genesis is
         skipped: no verified legacy-SPA profile read.
@@ -1550,6 +1552,9 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         raise_for_http_status(response, "vehicle profile")
         profile = response.json()
         _check_response_for_errors(profile)
+        vehicle.driver_seat_location = SEAT_LOCATIONS.get(
+            get_child_value(profile, "resMsg.vinInfo.0.option.drvSeatLoc")
+        )
         level = int_or_none(
             get_child_value(profile, "resMsg.vinInfo.0.option.clmtCtrlOption")
         )
