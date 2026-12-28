@@ -2869,10 +2869,9 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         The options are physical sides; the front wire keys are driver/passenger.
         """
         drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
-        if drv_seat_loc == SEAT_LOCATION.RIGHT:
-            drv_seat, psg_seat = options.front_right_seat, options.front_left_seat
-        else:
-            drv_seat, psg_seat = options.front_left_seat, options.front_right_seat
+        drv_seat, psg_seat = self._to_driver_passenger(
+            drv_seat_loc, options.front_left_seat, options.front_right_seat
+        )
         info: dict[str, Any] = {}
         if drv_seat is not None:
             info["drvSeatClimateState"] = drv_seat
