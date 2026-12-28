@@ -756,15 +756,6 @@ class ApiImpl:
             return SEAT_LOCATION.RIGHT
         return SEAT_LOCATION.LEFT
 
-    @staticmethod
-    def _to_driver_passenger[T](
-        drv_seat_loc: SEAT_LOCATION, left: T, right: T
-    ) -> tuple[T, T]:
-        """Order physical (left, right) front values as (driver, passenger)."""
-        if drv_seat_loc == SEAT_LOCATION.RIGHT:
-            return right, left
-        return left, right
-
     def _row1_physical_seat_names(self, vehicle: Vehicle) -> tuple[str, str]:
         """CCS2 Row1 names for the physical (left, right) sides.
 
