@@ -30,7 +30,12 @@ from .const import (
 )
 from .exceptions import APIError, AuthenticationError, AuthenticationOTPRequired
 from .Token import Token
-from .utils import get_child_value, normalize_battery_soc, parse_datetime
+from .utils import (
+    distance_with_unit,
+    get_child_value,
+    normalize_battery_soc,
+    parse_datetime,
+)
 from .Vehicle import Vehicle
 
 _LOGGER = logging.getLogger(__name__)
@@ -742,17 +747,15 @@ class KiaUvoApiUSA(ApiImpl):
                 "Charge limits will be populated on next force refresh."
             )
 
-        vehicle.ev_driving_range = (
+        vehicle.ev_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.evModeRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state,
-                    "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
-                )
-            ],
+            get_child_value(
+                state,
+                "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
+            ),
         )
         vehicle.ev_estimated_current_charge_duration = (
             get_child_value(
@@ -786,46 +789,40 @@ class KiaUvoApiUSA(ApiImpl):
             state,
             "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.batteryPrecondition",
         )
-        vehicle.total_driving_range = (
+        vehicle.total_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state,
-                    "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
-                )
-            ],
+            get_child_value(
+                state,
+                "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
+            ),
         )
         if get_child_value(
             state,
             "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
         ):
-            vehicle.fuel_driving_range = (
+            vehicle.fuel_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit",
-                    )
-                ],
+                get_child_value(
+                    state,
+                    "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit",
+                ),
             )
         else:
-            vehicle.fuel_driving_range = (
+            vehicle.fuel_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.distanceToEmpty.value",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.distanceToEmpty.unit",
-                    )
-                ],
+                get_child_value(
+                    state,
+                    "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.distanceToEmpty.unit",
+                ),
             )
         vehicle.fuel_level_is_low = get_child_value(
             state, "lastVehicleInfo.vehicleStatusRpt.vehicleStatus.lowFuelLight"
