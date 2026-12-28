@@ -446,6 +446,45 @@ def test_start_climate_full_options():
     assert call.kwargs["headers"]["AuthorizationCCSP"] == "Bearer ctrl-token-abc"
 
 
+@pytest.mark.parametrize("command", ["start_climate", "start_engine"])
+@pytest.mark.parametrize(
+    ("vehicle_side", "option_side", "driver", "passenger"),
+    [
+        (None, None, 1, 2),
+        (SEAT_LOCATION.LEFT, None, 1, 2),
+        (SEAT_LOCATION.RIGHT, None, 2, 1),
+        (SEAT_LOCATION.LEFT, SEAT_LOCATION.RIGHT, 2, 1),
+        (SEAT_LOCATION.RIGHT, SEAT_LOCATION.LEFT, 1, 2),
+    ],
+)
+def test_front_seats_follow_driver_side(
+    command: str,
+    vehicle_side: SEAT_LOCATION | None,
+    option_side: SEAT_LOCATION | None,
+    driver: int,
+    passenger: int,
+) -> None:
+    """front_left_seat is a physical side; on RHD it is the passenger seat."""
+    api = _make_api()
+    vehicle = _make_vehicle()
+    vehicle.driver_seat_location = vehicle_side
+    options = ClimateRequestOptions(
+        front_left_seat=1,
+        front_right_seat=2,
+        rear_left_seat=3,
+        rear_right_seat=4,
+        driver_seat_location=option_side,
+    )
+    with patch.object(api, "_gspa_control_command") as send:
+        getattr(api, command)(_make_token(), vehicle, options)
+    assert send.call_args.args[3]["seatClimateInfo"] == {
+        "drvSeatClimateState": driver,
+        "psgSeatClimateState": passenger,
+        "rlSeatClimateState": 3,
+        "rrSeatClimateState": 4,
+    }
+
+
 def test_start_climate_minimal():
     _, call = _run_command(HyundaiCciApiEU.start_climate, ClimateRequestOptions())
     body = call.kwargs["json"]

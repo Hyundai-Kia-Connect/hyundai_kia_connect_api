@@ -2862,16 +2862,22 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
     # Remote control (GSPA) — climate / engine / pet care
     # ------------------------------------------------------------------
 
-    @staticmethod
     def _build_seat_climate_info(
-        options: ClimateRequestOptions,
+        self, vehicle: Vehicle, options: ClimateRequestOptions
     ) -> dict[str, Any] | None:
-        """Map ClimateRequestOptions seat fields to the seatClimateInfo shape."""
+        """Map ClimateRequestOptions seat fields to the seatClimateInfo shape.
+
+        The options are physical sides; the front wire keys are driver/passenger.
+        """
+        drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
+        drv_seat, psg_seat = to_driver_passenger(
+            drv_seat_loc, options.front_left_seat, options.front_right_seat
+        )
         info: dict[str, Any] = {}
-        if options.front_left_seat is not None:
-            info["drvSeatClimateState"] = options.front_left_seat
-        if options.front_right_seat is not None:
-            info["psgSeatClimateState"] = options.front_right_seat
+        if drv_seat is not None:
+            info["drvSeatClimateState"] = drv_seat
+        if psg_seat is not None:
+            info["psgSeatClimateState"] = psg_seat
         if options.rear_left_seat is not None:
             info["rlSeatClimateState"] = options.rear_left_seat
         if options.rear_right_seat is not None:
@@ -2906,7 +2912,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             body["strgWhlHeating"] = options.steering_wheel
         if options.side_rear_mirror_heating is not None:
             body["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-        seat_info = self._build_seat_climate_info(options)
+        seat_info = self._build_seat_climate_info(vehicle, options)
         if seat_info:
             body["seatClimateInfo"] = seat_info
         if options.set_temp is not None:
@@ -2967,7 +2973,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
                 body["strgWhlHeating"] = options.steering_wheel
             if options.side_rear_mirror_heating is not None:
                 body["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-            seat_info = self._build_seat_climate_info(options)
+            seat_info = self._build_seat_climate_info(vehicle, options)
             if seat_info:
                 body["seatClimateInfo"] = seat_info
             if options.set_temp is not None:
