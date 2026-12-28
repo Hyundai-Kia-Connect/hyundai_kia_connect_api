@@ -36,7 +36,6 @@ from .const import (
     ENGINE_TYPES_BY_VEHICLE_TYPE,
     ORDER_STATUS,
     PRESSURE_SCALES,
-    SEAT_LOCATION,
     SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
@@ -2056,10 +2055,9 @@ class ApiImplType1(ApiImpl):
             # For RHD vehicles the driver sits on the right, so the front
             # physical seats map to passenger/driver respectively.
             drv_seat_loc = self._get_drv_seat_loc(vehicle)
-            if drv_seat_loc == SEAT_LOCATION.RIGHT:
-                drv_seat, psg_seat = options.front_right_seat, options.front_left_seat
-            else:
-                drv_seat, psg_seat = options.front_left_seat, options.front_right_seat
+            drv_seat, psg_seat = self._to_driver_passenger(
+                drv_seat_loc, options.front_left_seat, options.front_right_seat
+            )
             payload = {
                 "command": "start",
                 "ignitionDuration": options.duration,
@@ -2177,10 +2175,9 @@ class ApiImplType1(ApiImpl):
         # omitted. 0 = close, 1 = open, 2 = ventilate. front_left/front_right
         # are physical sides, so on RHD the driver seat is the front-right.
         drv_seat_loc = self._get_drv_seat_loc(vehicle)
-        if drv_seat_loc == SEAT_LOCATION.RIGHT:
-            drv_state, psg_state = options.front_right, options.front_left
-        else:
-            drv_state, psg_state = options.front_left, options.front_right
+        drv_state, psg_state = self._to_driver_passenger(
+            drv_seat_loc, options.front_left, options.front_right
+        )
         seats = {
             "drvSeatWindow": drv_state,
             "psgSeatWindow": psg_state,
