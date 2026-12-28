@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import requests
 
-from .const import DISTANCE_UNITS, USER_AGENT_OK_HTTP
+from .const import DISTANCE_UNITS, SEAT_LOCATION, USER_AGENT_OK_HTTP
 
 if TYPE_CHECKING:
     from .Vehicle import Vehicle
@@ -99,6 +99,15 @@ def get_child_value(data: Any, key: str) -> Any:
             except Exception:
                 return None
     return value
+
+
+def to_driver_passenger[T](
+    drv_seat_loc: SEAT_LOCATION, left: T, right: T
+) -> tuple[T, T]:
+    """Order physical (left, right) front values as (driver, passenger)."""
+    if drv_seat_loc == SEAT_LOCATION.RIGHT:
+        return right, left
+    return left, right
 
 
 def window_is_open(
