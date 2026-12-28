@@ -76,6 +76,7 @@ from .utils import (
     raise_for_http_status,
     refine_dte_distance,
     rounded_climate_temperature,
+    to_driver_passenger,
     window_is_open,
 )
 from .Vehicle import (
@@ -2055,7 +2056,7 @@ class ApiImplType1(ApiImpl):
             # For RHD vehicles the driver sits on the right, so the front
             # physical seats map to passenger/driver respectively.
             drv_seat_loc = self._get_drv_seat_loc(vehicle)
-            drv_seat, psg_seat = self._to_driver_passenger(
+            drv_seat, psg_seat = to_driver_passenger(
                 drv_seat_loc, options.front_left_seat, options.front_right_seat
             )
             payload = {
@@ -2175,7 +2176,7 @@ class ApiImplType1(ApiImpl):
         # omitted. 0 = close, 1 = open, 2 = ventilate. front_left/front_right
         # are physical sides, so on RHD the driver seat is the front-right.
         drv_seat_loc = self._get_drv_seat_loc(vehicle)
-        drv_state, psg_state = self._to_driver_passenger(
+        drv_state, psg_state = to_driver_passenger(
             drv_seat_loc, options.front_left, options.front_right
         )
         seats = {

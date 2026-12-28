@@ -113,6 +113,7 @@ from .utils import (
     raise_for_http_status,
     refine_dte_distance,
     rounded_climate_temperature,
+    to_driver_passenger,
 )
 from .Vehicle import Vehicle
 
@@ -3083,7 +3084,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         """
         body: dict[str, Any] = {"command": "open"}
         drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
-        drv_state, psg_state = self._to_driver_passenger(
+        drv_state, psg_state = to_driver_passenger(
             drv_seat_loc, options.front_left, options.front_right
         )
         if drv_state is not None:
