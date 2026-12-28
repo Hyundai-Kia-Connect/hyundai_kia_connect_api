@@ -64,6 +64,10 @@ signatures, `Vehicle` attributes) can break kia_uvo.
 - Region-specific behaviour belongs in that region's class. Logic shared by
   several regions goes in `ApiImplType1`, `ApiImpl` or `utils.py`, not
   duplicated across regions.
+- Shared helpers that don't use `self` or class state go in `utils.py`. Use
+  `ApiImpl` or `ApiImplType1` only when the logic needs the instance or a
+  region may override it. A new `@staticmethod` there usually belongs in
+  `utils.py`.
 - `Vehicle.py`, `VehicleManager.py`, `utils.py`, `Token.py` and `ApiImpl.py`
   are region-neutral. Don't put region-specific code or comments in them (no
   region checks, region-named fields or "EU only" notes). The one exception is
