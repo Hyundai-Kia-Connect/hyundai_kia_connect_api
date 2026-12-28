@@ -2870,7 +2870,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         The options are physical sides; the front wire keys are driver/passenger.
         """
         drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
-        drv_seat, psg_seat = self._to_driver_passenger(
+        drv_seat, psg_seat = to_driver_passenger(
             drv_seat_loc, options.front_left_seat, options.front_right_seat
         )
         info: dict[str, Any] = {}
