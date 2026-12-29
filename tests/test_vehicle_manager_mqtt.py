@@ -870,6 +870,34 @@ def test_stop_during_reconnect_attempt_keeps_push_stopped(monkeypatch, stop_in):
     assert _InstantEvent.delays == [5.0]  # the loop ended after the attempt
 
 
+@pytest.mark.parametrize("failing", ["careu1", "careu2"])
+def test_reconnect_keeps_other_vehicle_when_one_cannot_register(monkeypatch, failing):
+    """One vehicle that can't register must not stop push for the other one,
+    and retrying it must not drop the transport the other one uses."""
+    vm, session = _reconnect_session(
+        monkeypatch, _ConnackTransport, vehicle_ids=("careu1", "careu2")
+    )
+    working = "careu2" if failing == "careu1" else "careu1"
+    registered: list[str] = []
+
+    def register(_token, vehicle):
+        registered.append(vehicle.id)
+        # The failing vehicle recovers on the third attempt
+        recovered = registered.count(failing) >= 3
+        return None if vehicle.id == failing and not recovered else {}
+
+    vm.api.register_push_vehicle = register
+    session._on_push_disconnect("unexpected (rc=7)")
+    _run_reconnect_loops()
+
+    assert working in registered[:2]  # started on the first attempt
+    assert registered.count(working) == 1
+    assert registered.count(failing) == 3
+    assert vm.is_push_connected is True
+    assert len(FakeTransport.instances) == 1
+    assert _InstantEvent.delays == [5.0, 10.0, 20.0]
+
+
 def test_stop_wakes_the_reconnect_connack_wait(monkeypatch):
     """stop() must end the CONNACK wait instead of leaving the attempt
     to sit out MQTT_PUSH_CONNECT_TIMEOUT."""

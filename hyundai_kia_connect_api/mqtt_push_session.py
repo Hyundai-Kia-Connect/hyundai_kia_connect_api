@@ -257,6 +257,7 @@ class MqttPushSession:
 
         def _reconnect_with_backoff() -> None:
             delay = const.MQTT_PUSH_RECONNECT_INITIAL_DELAY
+            pending = vehicle_ids
             while not cancel_event.is_set():
                 _LOGGER.debug(f"{DOMAIN} - Push reconnect attempt in {delay}s...")
                 if cancel_event.wait(delay):
@@ -279,9 +280,14 @@ class MqttPushSession:
                                 f"{DOMAIN} - Push reconnect token refresh failed: "
                                 f"{token_ex}"
                             )
-                        self._cleanup_client()
-                        self._connect_settled.clear()
-                        ok = all(self.ensure_started(vid) for vid in vehicle_ids)
+                        # Keep a live transport: only the vehicles that failed
+                        # to register are retried on it.
+                        if not self.is_connected:
+                            self._cleanup_client()
+                            self._connect_settled.clear()
+                            pending = vehicle_ids
+                        pending = [v for v in pending if not self.ensure_started(v)]
+                        ok = not pending
                         # connect() is async: is_connected turns True on CONNACK.
                         if ok and not self.is_connected and not cancel_event.is_set():
                             self._connect_settled.wait(const.MQTT_PUSH_CONNECT_TIMEOUT)
