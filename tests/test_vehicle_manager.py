@@ -4,8 +4,12 @@ import pytest
 
 from hyundai_kia_connect_api.ApiImpl import ApiImpl
 from hyundai_kia_connect_api.const import OTP_NOTIFY_TYPE
-from hyundai_kia_connect_api.exceptions import AuthenticationError
+from hyundai_kia_connect_api.exceptions import (
+    AuthenticationError,
+    UnsupportedControlError,
+)
 from hyundai_kia_connect_api.Token import Token
+from hyundai_kia_connect_api.Vehicle import Vehicle
 from hyundai_kia_connect_api.VehicleManager import VehicleManager
 
 
@@ -117,3 +121,104 @@ def test_reservation_calls_before_login_raise_authentication_error(monkeypatch, 
     )
     with pytest.raises(AuthenticationError):
         getattr(manager, method)("vehicle-id", None)
+
+
+class RecordingApi(ApiImpl):
+    """Records delegated command calls; the manager gate must fire first."""
+
+    def __init__(self):
+        super().__init__()
+        self.calls: list[str] = []
+
+    def lock_action(self, token, vehicle, action):
+        self.calls.append(f"lock_action:{action.value}")
+        return "ok"
+
+    def start_climate(self, token, vehicle, options):
+        self.calls.append("start_climate")
+        return "ok"
+
+    def turn_off_lamp(self, token, vehicle, mode):
+        self.calls.append("turn_off_lamp")
+        return "ok"
+
+    def charge_port_action(self, token, vehicle, action):
+        self.calls.append(f"charge_port_action:{action.value}")
+        return "ok"
+
+    def start_hazard_lights_and_horn(self, token, vehicle):
+        self.calls.append("hazard")
+        return "ok"
+
+
+def _command_manager(monkeypatch) -> tuple[VehicleManager, Vehicle]:
+    api = RecordingApi()
+    monkeypatch.setattr(
+        VehicleManager,
+        "get_implementation_by_region_brand",
+        lambda *args, **kwargs: api,
+    )
+    manager = VehicleManager(
+        region=3, brand=1, username="user", password="pass", pin="1234"
+    )
+    manager.token = Token(
+        username="user",
+        password="pass",
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
+    )
+    vehicle = Vehicle(id="car-123")
+    manager.vehicles = {vehicle.id: vehicle}
+    return manager, vehicle
+
+
+_COMMAND_CASES = [
+    ("lock", "door_lock"),
+    ("unlock", "door_unlock"),
+    ("start_climate", "climate_start"),
+    ("turn_off_lamp", "lamp_off"),
+    ("open_charge_port", "charge_port_open"),
+    ("close_charge_port", "charge_port_close"),
+]
+
+
+def _call_command(manager: VehicleManager, method: str) -> None:
+    if method == "start_climate":
+        from hyundai_kia_connect_api.ApiImpl import ClimateRequestOptions
+
+        manager.start_climate("car-123", ClimateRequestOptions())
+    elif method == "turn_off_lamp":
+        manager.turn_off_lamp("car-123")
+    elif method.startswith("open_charge_port") or method == "open_charge_port":
+        manager.open_charge_port("car-123")
+    elif method == "close_charge_port":
+        manager.close_charge_port("car-123")
+    else:
+        getattr(manager, method)("car-123")
+
+
+@pytest.mark.parametrize("method,item", _COMMAND_CASES)
+def test_manager_command_gates_raise_on_false(monkeypatch, method, item):
+    """The capability gate lives at the delegation point: an explicit False
+    stops the command before the region implementation is reached."""
+    manager, vehicle = _command_manager(monkeypatch)
+    setattr(vehicle.supports, item, False)
+    with pytest.raises(UnsupportedControlError):
+        _call_command(manager, method)
+    assert manager.api.calls == []
+
+
+@pytest.mark.parametrize("method,item", _COMMAND_CASES)
+def test_manager_command_gates_pass_on_unknown(monkeypatch, method, item):
+    """None (unknown) and True delegate as today."""
+    manager, _vehicle = _command_manager(monkeypatch)
+    _call_command(manager, method)
+    assert manager.api.calls
+
+
+def test_hazard_lights_stay_ungated(monkeypatch):
+    """Panel-hide does not match the server: the light endpoint accepted
+    hazard commands live, so supports.hazard never gates them."""
+    manager, vehicle = _command_manager(monkeypatch)
+    vehicle.supports.hazard = False
+    manager.start_hazard_lights_and_horn("car-123")
+    assert manager.api.calls == ["hazard"]

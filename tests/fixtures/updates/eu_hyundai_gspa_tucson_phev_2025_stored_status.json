@@ -3,7 +3,7 @@
         "status": "captured in kia_uvo discussion #1909; eu_hyundai_gspa_tucson_phev_2025_stored_status",
         "follow_up_sources": "none",
         "not_captured": [],
-        "description": "GSPA stored-status domain payload as returned by GET /gspa/v1/status/vehicles/{carId}/stored-status (Hyundai Tucson PHEV 2025, ?, EU), captured by the kia_uvo #1909 volunteer diagnostic runs (schrolf 17.10). Coordinates zeroed and VIN-like ids replaced with placeholders; the data/metaInfo envelope is rebuilt because the script saved the unwrapped payload.",
+        "description": "Hyundai Tucson PHEV 2025 stored-status + the DI trips reads (engine_type corrected ICE-PHEV from the 24.11 carinfo, basic.modelType PE). supportedFeatures TIRE_PRESSURE+TRIPS; EV_ENERGY_USAGE absent so ev-stats never runs here.",
         "source": "https://github.com/Hyundai-Kia-Connect/kia_uvo/discussions/1909 (schrolf 17.10)"
     },
     "implementation": {
@@ -13,7 +13,7 @@
     "vehicle": {
         "id": "VEHICLE-1",
         "VIN": "TESTVIN0000000001",
-        "engine_type": "ICE",
+        "engine_type": "PHEV",
         "ccu_ccs2_protocol_support": 2
     },
     "responses": {
@@ -481,7 +481,7 @@
         },
         "GET /gspa/v1/diagnostics/vehicles/VEHICLE-1/breakdowns": {
             "body": {
-                "data": "$fixture:eu_kia_gspa_breakdowns_empty.json",
+                "data": "$fixture:updates/responses/eu_hyundai_gspa_breakdowns.json",
                 "metaInfo": {
                     "retCode": "S",
                     "resCode": "200-000",
@@ -490,13 +490,37 @@
             }
         },
         "GET /gspa/v1/valet/vehicles/VEHICLE-1/status": {
-            "body": {
-                "data": "$fixture:eu_hyundai_gspa_valet_status.json",
-                "metaInfo": {
-                    "retCode": "S",
-                    "resCode": "200-000"
-                }
-            }
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_valet_status.json"
+        },
+        "GET /gspa/v1/driving-info/vehicles/VEHICLE-1": {
+            "status": 503,
+            "body": null
+        },
+        "GET /gspa/v1/driving-history/vehicles/VEHICLE-1": {
+            "status": 503,
+            "body": null
+        },
+        "GET /gspa/v1/device-info/vehicles/VEHICLE-1/software-version": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_software_version_tucson.json"
+        },
+        "GET /gspa/v1/mru/vehicles/VEHICLE-1/ota-updates": {
+            "status": 503,
+            "body": null
+        },
+        "POST /auth/v1/token-exchange": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_token_exchange.json"
+        },
+        "GET /v0100/vehicle/TESTVIN0000000001": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_vehicle_info_tucson.json"
+        },
+        "GET /v0100/drive-history/trip/days/recent": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_trip_days_tucson.json"
+        },
+        "GET /v0100/drive-history/trip": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_trip_by_date_tucson.json"
+        },
+        "GET /v0100/tire/bound": {
+            "body": "$fixture:updates/responses/eu_hyundai_gspa_di_tire_bound_tucson.json"
         }
     }
 }

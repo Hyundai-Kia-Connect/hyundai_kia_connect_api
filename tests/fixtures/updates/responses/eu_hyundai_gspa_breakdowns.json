@@ -1,0 +1,64 @@
+{
+    "_fixture_meta": {
+        "source": "live GSPA diagnostics breakdowns read, Hyundai EU CCI (IONIQ 6 capture, real entries with failureStatus); transactionId placeholdered"
+    },
+    "breakdown": [
+        {
+            "title": "ACU",
+            "ecuID": "05a2",
+            "failureStatus": 0,
+            "systemName": "Airbag",
+            "message": ""
+        },
+        {
+            "title": "ADAS_DRV/ADAS_PRK_Master/FR_CMR/FR_RDR/RR_C_RDR",
+            "ecuID": "0738",
+            "failureStatus": 0,
+            "systemName": "Driver Assist",
+            "message": ""
+        },
+        {
+            "title": "TPMS",
+            "ecuID": "07a8",
+            "failureStatus": 0,
+            "systemName": "Tyre monitor",
+            "message": ""
+        },
+        {
+            "title": "ABS/ESC",
+            "ecuID": "07d9",
+            "failureStatus": 0,
+            "systemName": "Braking/Body, ESC",
+            "message": ""
+        },
+        {
+            "title": "MDPS",
+            "ecuID": "07dc",
+            "failureStatus": 0,
+            "systemName": "Steering",
+            "message": ""
+        },
+        {
+            "title": "VCU",
+            "ecuID": "07ea",
+            "failureStatus": 0,
+            "systemName": "Vehicle control",
+            "message": ""
+        },
+        {
+            "title": "MCU",
+            "ecuID": "07eb",
+            "failureStatus": 0,
+            "systemName": "Motor",
+            "message": ""
+        },
+        {
+            "title": "BMS",
+            "ecuID": "07ec",
+            "failureStatus": 0,
+            "systemName": "EV battery",
+            "message": ""
+        }
+    ],
+    "transactionId": "TEST-TRANSACTION-BD-1"
+}

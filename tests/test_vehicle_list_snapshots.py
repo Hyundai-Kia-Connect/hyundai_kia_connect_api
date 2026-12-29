@@ -76,7 +76,7 @@ def test_every_fixture_has_an_implementation() -> None:
 
 @pytest.mark.parametrize("impl", IMPLEMENTATIONS)
 def test_vehicle_list(impl: str, snapshot: SnapshotAssertion) -> None:
-    body = json.loads((VEHICLE_LISTS_DIR / f"{impl}.json").read_text())
+    body = json.loads((VEHICLE_LISTS_DIR / f"{impl}.json").read_text(encoding="utf-8"))
     body.pop("_fixture_meta")
     sent: list[dict[str, str]] = []
 
@@ -101,7 +101,7 @@ def test_vehicle_list(impl: str, snapshot: SnapshotAssertion) -> None:
         access_token="Bearer access",
         refresh_token="refresh",
         device_id="0123456789abcdef0123456789abcdef",
-        valid_until=dt.datetime.now() + dt.timedelta(hours=1),
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
     )
 
     with patch.object(requests.Session, "request", fake_request):

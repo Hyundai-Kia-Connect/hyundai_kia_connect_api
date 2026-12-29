@@ -1,5 +1,42 @@
 # serializer version: 1
-# name: test_ca_hyundai_ioniq9_ev_climate_payload[start_climate-IONIQ 9]
+# name: test_ca_ev_climate_payload_by_generation[Hyundai-G1]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://mybluelink.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'hvacInfo': dict({
+            'airCtrl': 1,
+            'airTemp': dict({
+              'hvacTempType': 1,
+              'unit': 0,
+              'value': '0EH',
+            }),
+            'defrost': False,
+            'heating1': 0,
+            'igniOnDuration': 10,
+            'seatHeaterVentCMD': dict({
+              'astSeatOptCmd': 0,
+              'drvSeatOptCmd': 0,
+              'rlSeatOptCmd': 0,
+              'rrSeatOptCmd': 0,
+            }),
+          }),
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://mybluelink.ca/tods/api/evc/rfon',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_ev_climate_payload_by_generation[Hyundai-G3]
   dict({
     'requests': list([
       dict({
@@ -36,7 +73,7 @@
     ]),
   })
 # ---
-# name: test_ca_hyundai_ioniq9_ev_climate_payload[start_climate-IONIQ9]
+# name: test_ca_ev_climate_payload_by_generation[Hyundai-None]
   dict({
     'requests': list([
       dict({
@@ -45,6 +82,80 @@
         }),
         'method': 'POST',
         'url': 'https://mybluelink.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'hvacInfo': dict({
+            'airCtrl': 1,
+            'airTemp': dict({
+              'hvacTempType': 1,
+              'unit': 0,
+              'value': '0EH',
+            }),
+            'defrost': False,
+            'heating1': 0,
+            'igniOnDuration': 10,
+            'seatHeaterVentCMD': dict({
+              'astSeatOptCmd': 0,
+              'drvSeatOptCmd': 0,
+              'rlSeatOptCmd': 0,
+              'rrSeatOptCmd': 0,
+            }),
+          }),
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://mybluelink.ca/tods/api/evc/rfon',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_ev_climate_payload_by_generation[Kia-G1]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'hvacInfo': dict({
+            'airCtrl': 1,
+            'airTemp': dict({
+              'hvacTempType': 1,
+              'unit': 0,
+              'value': '0EH',
+            }),
+            'defrost': False,
+            'heating1': 0,
+            'igniOnDuration': 10,
+            'seatHeaterVentCMD': dict({
+              'astSeatOptCmd': 0,
+              'drvSeatOptCmd': 0,
+              'rlSeatOptCmd': 0,
+              'rrSeatOptCmd': 0,
+            }),
+          }),
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/evc/rfon',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_ev_climate_payload_by_generation[Kia-G3]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
       }),
       dict({
         'body': dict({
@@ -68,7 +179,494 @@
           }),
         }),
         'method': 'POST',
-        'url': 'https://mybluelink.ca/tods/api/evc/rfon',
+        'url': 'https://kiaconnect.ca/tods/api/evc/rfon',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_ev_climate_payload_by_generation[Kia-None]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'hvacInfo': dict({
+            'airCtrl': 1,
+            'airTemp': dict({
+              'hvacTempType': 1,
+              'unit': 0,
+              'value': '0EH',
+            }),
+            'defrost': False,
+            'heating1': 0,
+            'igniOnDuration': 10,
+            'seatHeaterVentCMD': dict({
+              'astSeatOptCmd': 0,
+              'drvSeatOptCmd': 0,
+              'rlSeatOptCmd': 0,
+              'rrSeatOptCmd': 0,
+            }),
+          }),
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/evc/rfon',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_kia_charge_limits_by_generation[G1]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'tsoc': list([
+            dict({
+              'level': 90,
+              'plugType': 0,
+            }),
+            dict({
+              'level': 80,
+              'plugType': 1,
+            }),
+          ]),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/evc/setsoc',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_kia_charge_limits_by_generation[G3]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'targetSOClist': list([
+            dict({
+              'plugType': 0,
+              'targetSOClevel': 90,
+            }),
+            dict({
+              'plugType': 1,
+              'targetSOClevel': 80,
+            }),
+          ]),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/ev/reserv/socset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_kia_charge_limits_by_generation[None]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'tsoc': list([
+            dict({
+              'level': 90,
+              'plugType': 0,
+            }),
+            dict({
+              'level': 80,
+              'plugType': 1,
+            }),
+          ]),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/evc/setsoc',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_schedule_charge_payload[disable_keeps_window]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'offpeakPowerFlag': 1,
+          'pin': '1234',
+          'reservEndTime': dict({
+            'time': '0400',
+            'timeSection': 1,
+          }),
+          'reservFlag': 0,
+          'reservStartTime': dict({
+            'time': '0800',
+            'timeSection': 1,
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reschargeset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_schedule_charge_payload[midnight_noon]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'offpeakPowerFlag': 2,
+          'pin': '1234',
+          'reservEndTime': dict({
+            'time': '1230',
+            'timeSection': 1,
+          }),
+          'reservFlag': 1,
+          'reservStartTime': dict({
+            'time': '1200',
+            'timeSection': 0,
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reschargeset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_schedule_charge_payload[window]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'offpeakPowerFlag': 1,
+          'pin': '1234',
+          'reservEndTime': dict({
+            'time': '0400',
+            'timeSection': 1,
+          }),
+          'reservFlag': 1,
+          'reservStartTime': dict({
+            'time': '0800',
+            'timeSection': 1,
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reschargeset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_schedule_hvac_payload[climate_toggle]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'reservedHVACInfo1': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '17.0',
+              }),
+              'defrost': False,
+            }),
+            'reservHVACflag': 1,
+            'reservInfo': dict({
+              'day': list([
+                2,
+                3,
+                4,
+              ]),
+              'time': dict({
+                'time': '0740',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+          'reservedHVACInfo2': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '21.0',
+              }),
+              'defrost': False,
+            }),
+            'reservHVACflag': 1,
+            'reservInfo': dict({
+              'day': list([
+                9,
+              ]),
+              'time': dict({
+                'time': '1200',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reshvacset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_schedule_hvac_payload[explicit_slot]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'reservedHVACInfo1': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '21.5',
+              }),
+              'defrost': True,
+            }),
+            'reservHVACflag': 1,
+            'reservInfo': dict({
+              'day': list([
+                2,
+                3,
+                4,
+              ]),
+              'time': dict({
+                'time': '0740',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+          'reservedHVACInfo2': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '21.0',
+              }),
+              'defrost': False,
+            }),
+            'reservHVACflag': 0,
+            'reservInfo': dict({
+              'day': list([
+                9,
+              ]),
+              'time': dict({
+                'time': '1200',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reshvacset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_schedule_hvac_payload[unclamped]
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'reservedHVACInfo1': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '28.5',
+              }),
+              'defrost': True,
+            }),
+            'reservHVACflag': 1,
+            'reservInfo': dict({
+              'day': list([
+                2,
+                3,
+                4,
+              ]),
+              'time': dict({
+                'time': '0740',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+          'reservedHVACInfo2': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '21.0',
+              }),
+              'defrost': False,
+            }),
+            'reservHVACflag': 0,
+            'reservInfo': dict({
+              'day': list([
+                9,
+              ]),
+              'time': dict({
+                'time': '1200',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reshvacset',
+      }),
+    ]),
+  })
+# ---
+# name: test_ca_schedule_mixed_charge_and_hvac
+  dict({
+    'requests': list([
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'offpeakPowerFlag': 1,
+          'pin': '1234',
+          'reservEndTime': dict({
+            'time': '0400',
+            'timeSection': 1,
+          }),
+          'reservFlag': 1,
+          'reservStartTime': dict({
+            'time': '0800',
+            'timeSection': 1,
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reschargeset',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/vrfypin',
+      }),
+      dict({
+        'body': dict({
+          'pin': '1234',
+          'reservedHVACInfo1': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '21.5',
+              }),
+              'defrost': False,
+            }),
+            'reservHVACflag': 1,
+            'reservInfo': dict({
+              'day': list([
+                9,
+              ]),
+              'time': dict({
+                'time': '0740',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+          'reservedHVACInfo2': dict({
+            'reservHVACSet': dict({
+              'airCtrl': 1,
+              'airTemp': dict({
+                'unit': 0,
+                'value': '21.0',
+              }),
+              'defrost': False,
+            }),
+            'reservHVACflag': 0,
+            'reservInfo': dict({
+              'day': list([
+                9,
+              ]),
+              'time': dict({
+                'time': '1200',
+                'timeSection': 0,
+              }),
+            }),
+          }),
+        }),
+        'method': 'POST',
+        'url': 'https://kiaconnect.ca/tods/api/v2/rc/ev/reshvacset',
       }),
     ]),
   })
@@ -90,6 +688,54 @@
               'rlSeatOptCmd': 1,
             }),
             'wheelHeating': 1,
+          }),
+          'tempCode': '0EH',
+          'unit': 'C',
+        }),
+        'method': 'POST',
+        'url': 'https://prd.eu-ccapi.kia.com:8080/api/v1/spa/vehicles/VEHICLE-ID/control/temperature',
+      }),
+    ]),
+  })
+# ---
+# name: test_legacy_climate_seat_options_gated[options0-supports0]
+  dict({
+    'action_id': 'MSG-1',
+    'requests': list([
+      dict({
+        'body': dict({
+          'action': 'start',
+          'hvacType': 0,
+          'options': dict({
+            'defrost': False,
+            'heating1': 0,
+            'igniOnDuration': 10,
+            'wheelHeating': 2,
+          }),
+          'tempCode': '0EH',
+          'unit': 'C',
+        }),
+        'method': 'POST',
+        'url': 'https://prd.eu-ccapi.kia.com:8080/api/v1/spa/vehicles/VEHICLE-ID/control/temperature',
+      }),
+    ]),
+  })
+# ---
+# name: test_legacy_climate_seat_options_gated[options1-supports1]
+  dict({
+    'action_id': 'MSG-1',
+    'requests': list([
+      dict({
+        'body': dict({
+          'action': 'start',
+          'hvacType': 0,
+          'options': dict({
+            'defrost': False,
+            'heating1': 0,
+            'igniOnDuration': 10,
+            'seatHeaterVentCMD': dict({
+              'rlSeatOptCmd': 1,
+            }),
           }),
           'tempCode': '0EH',
           'unit': 'C',
@@ -310,7 +956,10 @@
           'command': 'start',
           'drvSeatLoc': 'R',
           'hvacCtrl': 1,
+          'hvacTemp': '21.0',
+          'hvacTempType': 1,
           'ignitionDuration': 10,
+          'tempUnit': 'C',
           'windshieldFrontDefogState': False,
         }),
         'method': 'POST',

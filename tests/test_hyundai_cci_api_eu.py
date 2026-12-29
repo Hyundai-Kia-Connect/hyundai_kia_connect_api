@@ -2,6 +2,7 @@
 _get_stamp(), and _fetch_user_id()."""
 
 import datetime as dt
+import json
 import logging
 from contextlib import ExitStack
 from types import SimpleNamespace
@@ -28,6 +29,8 @@ from hyundai_kia_connect_api.GspaApiEU import GspaApiEU, _parse_valet_mode
 from hyundai_kia_connect_api.HyundaiCciApiEU import HyundaiCciApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
+from hyundai_kia_connect_api.VehicleManager import VehicleManager
+from tests.fixture_helpers import FIXTURES_DIR
 
 # ── Helpers ─────────────────────────────────────────────────────
 
@@ -74,7 +77,7 @@ def _cci_session(certs_resp: MagicMock, signin_resp: MagicMock) -> MagicMock:
     WAF-detection check in _login_with_password does not trigger.
     """
     authorize_resp = MagicMock(
-        text="", url="https://idpconnect-eu.hyundai.com/authorize"
+        status_code=200, text="", url="https://idpconnect-eu.hyundai.com/authorize"
     )
     session = MagicMock()
     session.get.side_effect = [authorize_resp, certs_resp]
@@ -99,7 +102,7 @@ def test_login_with_password_certs_endpoint_fails():
         stack.enter_context(
             patch(
                 "hyundai_kia_connect_api.GspaApiEU.ApiImplSession",
-                return_value=_cci_session(MagicMock(status_code=500), MagicMock()),
+                return_value=_cci_session(MagicMock(status_code=404), MagicMock()),
             )
         )
         for p in _mock_crypto():
@@ -211,6 +214,7 @@ def test_login_with_password_waf_block_detected():
     """Authorize returns the WAF block page -> AuthenticationError with #1273 ref."""
     api = _make_hyundai_api()
     authorize_resp = MagicMock(
+        status_code=200,
         text="It was classified as an abusing request and blocked",
         url="https://idpconnect-eu.hyundai.com/error?status=400",
     )
@@ -606,6 +610,35 @@ def test_test_token_returns_false_on_non_200():
         assert api.test_token(token) is False
 
 
+@pytest.mark.parametrize("seconds_left", [5, 11, 30, 120])
+def test_ccs_guard_accepts_every_token_check_and_refresh_leaves(seconds_left):
+    """Whatever check_and_refresh_token() keeps or rotates, the GSPA request
+    guard must accept it, so a command cannot fail with "CCS token expired"."""
+    api = _make_hyundai_api()
+    manager = VehicleManager(
+        region=1,
+        brand=2,
+        username="u",
+        password="p",
+        pin="1234",
+        geocode_api_enable=False,
+    )
+    manager.api = api
+    manager.token = _make_token(
+        valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(seconds=seconds_left)
+    )
+    fresh = _make_token(valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1))
+    with (
+        patch.object(api, "refresh_access_token", return_value=fresh),
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            return_value=MagicMock(status_code=200),
+        ),
+    ):
+        manager.check_and_refresh_token()
+    api._validate_ccs_token(manager.token)
+
+
 # ── get_vehicles() CCI parsing ────────────────────────
 
 
@@ -870,6 +903,49 @@ def test_update_vehicle_gspa_data_populates_sw_ota():
     assert vehicle.ota_update_available is True
 
 
+def test_update_vehicle_gspa_data_reads_live_software_key():
+    """The live response answers currentHeadUnitVersion, not softwareVersion
+    (Santa Fe EU CCI 2026-11) — the parse must read the live key."""
+    api = _make_hyundai_api()
+    token = _make_token()
+    vehicle = Vehicle(id="test-id")
+    vehicle.id = "car-123"
+    with (
+        patch.object(
+            api,
+            "get_software_version",
+            return_value={"currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312"},
+        ),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
+    ):
+        api._update_vehicle_gspa_data(token, vehicle)
+    assert vehicle.software_version == "SV1.EUR.ccNC.001.002.260312"
+
+
+def test_update_vehicle_gspa_data_reads_map_version():
+    api = _make_hyundai_api()
+    token = _make_token()
+    vehicle = Vehicle(id="test-id")
+    vehicle.id = "car-123"
+    with (
+        patch.object(
+            api,
+            "get_software_version",
+            return_value={
+                "currentHeadUnitVersion": "SV1.EUR.ccNC.001.002.260312",
+                "currentMapVersion": "EUR.18.47.47.400.941.0",
+            },
+        ),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value={"valetMode": 2}),
+    ):
+        api._update_vehicle_gspa_data(token, vehicle)
+    assert vehicle.map_version == "EUR.18.47.47.400.941.0"
+
+
 def test_update_vehicle_gspa_data_failure_sets_unknown():
     """HA convention: a failed sw/ota read leaves the field as unknown
     (None), not stale."""
@@ -1113,3 +1189,91 @@ def test_refresh_cci_token_carries_mqtt_client_id():
         result = api.refresh_access_token(token)
 
     assert result.mqtt_client_id == "reg-client-id"
+
+
+# ── _update_vehicle_driving_history() (30-day stats) ──────────
+
+
+def test_driving_history_malformed_day_is_skipped():
+    """A day entry without drivingDate raises KeyError and is skipped,
+    not propagated: one bad row must not nuke the whole 30-day list."""
+    api = HyundaiCciApiEU(9, 2, "en")
+    vehicle = Vehicle(id="test-id")
+    state = {
+        "drivingInfo": [
+            {"drivingPeriod": 0, "totalPwrCsp": 100.0, "calculativeOdo": 400.0},
+        ],
+        "drivingInfoDetail": [
+            {"drivingDate": "20261108", "totalPwrCsp": 10.0, "calculativeOdo": 40.0},
+            {"totalPwrCsp": 20.0},
+        ],
+    }
+
+    api._update_vehicle_driving_history(vehicle, state)
+
+    assert len(vehicle.daily_stats) == 1
+    assert vehicle.daily_stats[0].date.day == 8
+
+
+def test_update_vehicle_profile_derives_supports_from_carinfo():
+    """The carinfo profile read rides the ApiImpl.update_vehicle_profile hook.
+
+    VehicleManager.initialize_vehicles invokes the hook once per vehicle;
+    this pins both live captures end to end (the cached-update snapshot
+    harness no longer reads the profile).
+    """
+    api = _make_hyundai_api()
+    expected = {
+        "lamp_off": True,
+        "climate_start": False,
+        "climate_stop": False,
+        "engine_start": False,
+        "engine_stop": False,
+        "engine_climate_start": False,
+        "engine_climate_stop": False,
+        "charge_start": False,
+        "charge_stop": False,
+        "charge_port_open": False,
+        "charge_port_close": False,
+        "hazard": False,
+        "horn_light": False,
+        "frunk_open": False,
+        "battery_conditioning": False,
+        "door_lock": None,
+        "door_unlock": None,
+    }
+    for name in ("tucson", "santa_fe"):
+        vehicle = Vehicle(id="car-123")
+        fixture = json.loads(
+            (
+                FIXTURES_DIR
+                / "updates"
+                / "responses"
+                / f"eu_hyundai_gspa_carinfo_profile{'_tucson' if name == 'tucson' else ''}.json"
+            ).read_text(encoding="utf-8")
+        )
+        session = MagicMock(status_code=200, json=lambda: {"resMsg": {}})
+        with (
+            patch.object(api, "_gspa_get", return_value=fixture["data"]),
+            patch.object(api, "session") as legacy_session,
+        ):
+            legacy_session.get.return_value = session
+            api.update_vehicle_profile(_make_token(), vehicle)
+        for item, value in expected.items():
+            assert getattr(vehicle.supports, item, "__missing__") == value, name
+
+
+def test_cached_gspa_data_does_not_read_carinfo():
+    """The capability read lives on the profile hook; the cached-update
+    path no longer reads the carinfo profile."""
+    api = _make_hyundai_api()
+    vehicle = Vehicle(id="car-123")
+    with (
+        patch.object(api, "get_software_version", return_value=None),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_get_valet_status", return_value=None),
+        patch.object(api, "_update_capabilities_from_carinfo") as carinfo,
+    ):
+        api._update_vehicle_gspa_data(_make_token(), vehicle)
+    carinfo.assert_not_called()

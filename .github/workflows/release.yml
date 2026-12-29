@@ -8,6 +8,8 @@ on:
         - cron: "30 0 * * *"
 jobs:
     build:
+        # Scheduled and dispatch triggers also run on public forks.
+        if: github.repository_owner == 'Hyundai-Kia-Connect'
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@v7

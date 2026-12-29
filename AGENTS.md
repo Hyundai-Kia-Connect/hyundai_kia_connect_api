@@ -35,9 +35,9 @@ signatures, `Vehicle` attributes) can break kia_uvo.
 - **Don't bump versions or edit `HISTORY.rst`.** The release workflow does
   both.
 - Contributors outside the org may have at most 4 open PRs at a time.
-- **Check for overlap first.** Before reporting "a new bug plus a fix", search
-  your own open PRs and issues for the same endpoint or symptom. Supporting an
-  existing PR beats writing a parallel one.
+- **Replies on PRs come from humans only.** AI may write the initial PR,
+  including its description. Agents must not write or post replies to comments
+  or reviews.
 - **Back root-cause claims with a log.** Don't write "same bug as #X" or
   "caused by Y" in a comment unless a capture proves it. If you don't have
   one, say so and get it first.
@@ -64,6 +64,17 @@ signatures, `Vehicle` attributes) can break kia_uvo.
 - Region-specific behaviour belongs in that region's class. Logic shared by
   several regions goes in `ApiImplType1`, `ApiImpl` or `utils.py`, not
   duplicated across regions.
+- Shared helpers that don't use `self` or class state go in `utils.py`. Use
+  `ApiImpl` or `ApiImplType1` only when the logic needs the instance or a
+  region may override it. A new `@staticmethod` there usually belongs in
+  `utils.py`.
+- `Vehicle.py`, `VehicleManager.py`, `utils.py`, `Token.py` and `ApiImpl.py`
+  are region-neutral. Don't put region-specific code or comments in them (no
+  region checks, region-named fields or "EU only" notes). The one exception is
+  the region/brand dispatch in `get_implementation_by_region_brand`. If a
+  region needs different behaviour, override it in that region's class.
+- `utils.py` is for shared helpers only. Mapping a region's API fields or
+  values is region-specific logic, so it belongs in that region's class.
 - Vehicle state lives on the `Vehicle` dataclass. Add new state as a field
   there and populate it in the region's parser. Don't attach ad-hoc attributes.
 - Constants and enums go in `const.py`. Errors use the hierarchy in
@@ -97,7 +108,7 @@ signatures, `Vehicle` attributes) can break kia_uvo.
 
 ```bash
 pip install -e .[image] pytest syrupy
-pytest                       # full suite; CI runs Python 3.12–3.14
+pytest                       # full suite; CI runs Python 3.13–3.15
 pre-commit run --all-files   # ruff, ruff-format, codespell, pyupgrade, mypy --strict, prettier
 ```
 

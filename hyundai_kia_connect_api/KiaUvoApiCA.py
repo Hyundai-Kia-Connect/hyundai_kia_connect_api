@@ -20,13 +20,22 @@ from urllib3.poolmanager import PoolManager, ProxyManager
 from urllib3.util.ssl_ import create_urllib3_context
 
 # Try to fix hyundai/cloudflare
-from .ApiImpl import ApiImpl, ApiImplSession, ClimateRequestOptions, OTPRequest
+from .ApiImpl import (
+    ApiImpl,
+    ApiImplSession,
+    ClimateRequestOptions,
+    OTPRequest,
+    ScheduleChargingClimateRequestOptions,
+    _fill_schedule_options_from_vehicle,
+    _guard_schedule_temperature,
+    _schedule_charging_scopes,
+    _vehicle_temperature_unit,
+)
 from .const import (
     BRAND_GENESIS,
     BRAND_HYUNDAI,
     BRAND_KIA,
     BRANDS,
-    DISTANCE_UNITS,
     DOMAIN,
     ENGINE_TYPES,
     ORDER_STATUS,
@@ -42,16 +51,33 @@ from .exceptions import (
     AuthenticationInvalidCredentialsError,
     AuthenticationTokenExpiredError,
     InvalidAPIResponseError,
+    RequestTimeoutError,
+    SafetyAcknowledgmentError,
+    UnsupportedControlError,
+)
+from .svm import (
+    SVMDetails,
+    _parse_bool,
+    _parse_door_open,
+    _parse_float_list,
+    _parse_image_sizes,
+    parse_svm_timestamp,
+    redact_svm_metadata,
+    svm_is_fresh,
 )
 from .Token import Token
 from .utils import (
     detect_timezone_for_date,
+    distance_with_unit,
+    float_or_none,
     get_child_value,
     get_hex_temp_into_index,
     get_index_into_hex_temp,
+    int_or_none,
     normalize_battery_soc,
     offset_from_tz,
     parse_datetime,
+    raise_for_http_status,
 )
 from .Vehicle import DailyDrivingStats, Vehicle
 
@@ -71,6 +97,111 @@ CA_TIMEZONES = [
 ]
 
 
+def _reservation_time(value: Any) -> dt.time | None:
+    """{"time": "%I%M", "timeSection": 0 am / 1 pm}; "0000" is the never-set value."""
+    raw = str(get_child_value(value, "time") or "")
+    if len(raw) != 4 or not raw.isdigit() or raw == "0000":
+        return None
+    hour, minute = int(raw[:2]), int(raw[2:])
+    if not 1 <= hour <= 12 or minute > 59:
+        return None
+    pm = get_child_value(value, "timeSection") == 1
+    return dt.time(hour % 12 + (12 if pm else 0), minute)
+
+
+def _reservation_time_body(value: dt.time) -> dict[str, Any]:
+    return {
+        "time": value.strftime("%I%M"),
+        "timeSection": 1 if value >= dt.time(12, 0) else 0,
+    }
+
+
+def _parse_svm_location(location: dict[str, Any]) -> SVMDetails | None:
+    """Parse one ``result.svmLocations`` entry; None when it carries no image.
+
+    rfc/lastmcrsvm returns the captures the server stores for the vehicle:
+    ``svmImage`` (base64 JPEG panorama), ``utcTime`` and the ``imageSize``
+    array (panorama followed by each camera segment's width). The other
+    metadata blocks (coord, doorOpen, ...) are parsed when present and left
+    None when the CA backend does not send them.
+    """
+    image_b64 = location.get("svmImage")
+    if not isinstance(image_b64, str) or not image_b64:
+        return None
+    try:
+        image_bytes = base64.b64decode(image_b64)
+    except (ValueError, TypeError):
+        return None
+    if not image_bytes:
+        return None
+
+    captured_at_raw = location.get("utcTime")
+    image_size, image_sizes = _parse_image_sizes(location.get("imageSize"))
+
+    return SVMDetails(
+        image_bytes=image_bytes,
+        captured_at=parse_svm_timestamp(captured_at_raw),
+        captured_at_raw=None if captured_at_raw is None else str(captured_at_raw),
+        latitude=float_or_none(get_child_value(location, "coord.lat")),
+        longitude=float_or_none(get_child_value(location, "coord.lon")),
+        heading=int_or_none(get_child_value(location, "head")),
+        speed=(
+            float_or_none(get_child_value(location, "speed.value")),
+            get_child_value(location, "speed.unit"),
+        ),
+        door_open=_parse_door_open(location.get("doorOpen")),
+        trunk_open=_parse_bool(location.get("trunkOpen")),
+        image_size=image_size,
+        image_sizes=image_sizes,
+        valid_angle_of_view=_parse_float_list(location.get("validAngleofView")),
+        # Keep the full entry for advanced consumers, with the base64 image
+        # redacted so the bytes are not held twice; coordinates are preserved
+        # (the typed fields above already carry them).
+        raw_metadata=redact_svm_metadata(location, gps=False),
+    )
+
+
+def _profile_has_feature(profile: dict[str, Any], feature_name: str) -> bool:
+    """True when the profile's feature list (featuresModel) names the feature."""
+    categories = get_child_value(profile, "featuresModel.features") or []
+    for category in categories:
+        if not isinstance(category, dict):
+            continue
+        for feature in category.get("features") or []:
+            if isinstance(feature, dict) and feature.get("featureName") == feature_name:
+                return True
+    return False
+
+
+def parse_svm_response(response: dict[str, Any]) -> SVMDetails:
+    """Parse a rfc/lastmcrsvm response into SVMDetails for the newest capture.
+
+    The server lists captures newest first; the newest entry that parses a
+    timestamp wins, and when no entry carries one the server order decides.
+    Entries without a decodable image are skipped.
+
+    Raises:
+        APIError: when the response holds no capture with an image.
+    """
+    locations = get_child_value(response, "result.svmLocations") or []
+    parsed = [
+        details
+        for location in locations
+        if isinstance(location, dict)
+        and (details := _parse_svm_location(location)) is not None
+    ]
+    if not parsed:
+        raise APIError("No SVM captures available for this vehicle")
+
+    newest = parsed[0]
+    for details in parsed[1:]:
+        if details.captured_at is not None and (
+            newest.captured_at is None or details.captured_at > newest.captured_at
+        ):
+            newest = details
+    return newest
+
+
 def create_session_ticket_context() -> ssl.SSLContext:
     """An SSL context with TLS session tickets enabled.
 
@@ -79,9 +210,21 @@ def create_session_ticket_context() -> ssl.SSLContext:
     Python 3.14 / OpenSSL 3.5 (Home Assistant 2026.10) that ClientHello is
     classified as a bot and v2/login answers 403 with an HTML block page.
     This context keeps tickets enabled and is let through.
+
+    OpenSSL 3.5+ also offers a hybrid post-quantum X25519MLKEM768 key share
+    in that ClientHello by default, which Cloudflare scores as a bot even
+    with tickets enabled (Hyundai-Kia-Connect/kia_uvo#2119); on
+    those builds the key exchange groups are pinned to X25519. Python 3.15
+    exposes that as set_groups; 3.14 does the same through set_ecdh_curve,
+    which OpenSSL applies to the TLS 1.3 group list as well.
     """
     context = create_urllib3_context()
     context.options &= ~ssl.OP_NO_TICKET
+    if ssl.OPENSSL_VERSION_INFO >= (3, 5):
+        if hasattr(context, "set_groups"):
+            context.set_groups("X25519")
+        else:
+            context.set_ecdh_curve("X25519")
     return context
 
 
@@ -158,6 +301,12 @@ class SessionTicketAdapter(HTTPAdapter):
 
 
 class RetrySession(ApiImplSession):
+    """Retries connection errors, plus read timeouts for replay-safe calls.
+
+    A read timeout means the server may already have the request, so other
+    POSTs re-raise instead of repeating a possibly-applied command (#1699).
+    """
+
     def __init__(self, max_retries: int = 3, delay: int = 2, backoff: int = 2) -> None:
         super().__init__()
         self.mount("https://", SessionTicketAdapter())
@@ -165,16 +314,23 @@ class RetrySession(ApiImplSession):
         self.delay = delay
         self.backoff = backoff
 
+    def get(self, url: str | bytes, **kwargs: Any) -> requests.Response:
+        return self._request_with_retry("GET", url, replay_safe=True, **kwargs)
+
     def post(
         self, url: str | bytes, data: Any = None, json: Any = None, **kwargs: Any
     ) -> requests.Response:
-        return self._request_with_retry("POST", url, data=data, json=json, **kwargs)
+        replay_safe: bool = kwargs.pop("replay_safe", False)
+        return self._request_with_retry(
+            "POST", url, replay_safe=replay_safe, data=data, json=json, **kwargs
+        )
 
     def _request_with_retry(
-        self, method: str, url: str | bytes, **kwargs: Any
+        self, method: str, url: str | bytes, replay_safe: bool, **kwargs: Any
     ) -> requests.Response:
         attempt = 0
         current_delay = self.delay
+        last_exception: Exception
 
         while attempt < self.max_retries:
             try:
@@ -190,6 +346,16 @@ class RetrySession(ApiImplSession):
                 time.sleep(current_delay)
                 current_delay *= self.backoff
                 attempt += 1
+            except RequestTimeoutError as e:
+                if not replay_safe:
+                    raise
+                _LOGGER.debug(
+                    f"{DOMAIN} - Attempt {attempt + 1}: Timeout ({e}), retrying..."
+                )
+                last_exception = e
+                time.sleep(current_delay)
+                current_delay *= self.backoff
+                attempt += 1
             except requests.exceptions.RequestException as e:
                 _LOGGER.debug(
                     f"{DOMAIN} - {method} Other exception not connection reset {attempt + 1}: Connection error ({e})"
@@ -199,12 +365,18 @@ class RetrySession(ApiImplSession):
         raise last_exception
 
 
+# EVs whose climate body is remoteControl: they reject hvacInfo with 15109
+# (Hyundai-Kia-Connect/kia_uvo#2110). Matched on the model without spaces.
+_CA_REMOTE_CONTROL_CLIMATE_MODELS = frozenset({"EV5", "EV9", "IONIQ9"})
+
+
 _CA_APP_HEADERS: dict[str, str | None] = {
     # App-shaped profile, myHyundai CA 2.0.47 HACCRequestHeader (Hyundai-Kia-Connect/kia_uvo#2054)
     "User-Agent": "okhttp/4.12.0",
     "Accept-Encoding": "gzip, deflate",
     "Content-Type": "application/json;charset=UTF-8",
     "from": "SPA",
+    "brand": "H",
     "offset": "-5",
     "language": "0",
     "client_id": "HATAHSPACA0232141ED9722C67715A0B",
@@ -246,6 +418,9 @@ class KiaUvoApiCA(ApiImpl):
     temperature_range_c_old = tuple(x * 0.5 for x in range(32, 64))
     temperature_range_c_new = tuple(x * 0.5 for x in range(28, 64))
     temperature_range_model_year = 2020
+    _SVM_POLL_INTERVAL_SECONDS = 15
+    _SVM_POLL_TIMEOUT_SECONDS = 120
+    _SVM_INITIAL_WAIT_SECONDS = 15
 
     def __init__(self, region: int, brand: int, language: str) -> None:
         self.LANGUAGE: str = language
@@ -262,6 +437,8 @@ class KiaUvoApiCA(ApiImpl):
         # Cached device_id. Seeded from the persisted Token by refresh_access_token
         # (so re-login reuses it), or computed once from MAC+hostname on first login.
         self._device_id: str | None = None
+        # G3 EVs that rejected the remoteControl climate body and accepted hvacInfo.
+        self._hvac_info_climate_ids: set[str] = set()
 
     @property
     def API_HEADERS(self) -> dict[str, str | None]:
@@ -306,6 +483,7 @@ class KiaUvoApiCA(ApiImpl):
         """Checks for errors in the API response.
 
         If an error is found, an exception is raised.
+        A null responseHeader passes through unchecked; a missing one raises.
         retCode known values:
         - S: success
         - F: failure
@@ -346,7 +524,10 @@ class KiaUvoApiCA(ApiImpl):
             "7403": AuthenticationTokenExpiredError,  # Expired - triggers re-login
             "7602": AuthenticationTokenExpiredError,  # Access token deleted
             "7549": AuthenticationError,  # Portal login captcha challenge
+            "15109": UnsupportedControlError,  # Command body rejected for the vehicle
         }
+        if response.get("responseHeader") is None and "responseHeader" in response:
+            return
         response_code = response.get("responseHeader", {}).get("responseCode")
         if response_code is None:
             raise APIError(f"Unexpected response shape: {response}")
@@ -670,6 +851,7 @@ class KiaUvoApiCA(ApiImpl):
                 engine_type=entry_engine_type,
                 timezone=self.data_timezone,
                 dtc_count=entry["dtcCount"],
+                generation=entry.get("genType"),
             )
             vehicle.supports.window_control = False
             vehicle.supports.valet_mode = False
@@ -713,6 +895,8 @@ class KiaUvoApiCA(ApiImpl):
             charge = self._get_charge_limits(token, vehicle)
             self._update_vehicle_properties_charge(vehicle, charge)
             self._update_vehicle_properties_trip_details(token, vehicle)
+            self._update_charge_schedule(token, vehicle)
+            self._update_hvac_schedule(token, vehicle)
 
     def force_refresh_vehicle_state(self, token: Token, vehicle: Vehicle) -> None:
         state = self._get_forced_vehicle_state(token, vehicle)
@@ -777,6 +961,8 @@ class KiaUvoApiCA(ApiImpl):
             charge = self._get_charge_limits(token, vehicle)
             self._update_vehicle_properties_charge(vehicle, charge)
             self._update_vehicle_properties_trip_details(token, vehicle)
+            self._update_charge_schedule(token, vehicle)
+            self._update_hvac_schedule(token, vehicle)
 
     def _update_maintenance_report(self, token: Token, vehicle: Vehicle) -> None:
         """Fetch the newest monthly maintenance report when a new one appears.
@@ -861,17 +1047,15 @@ class KiaUvoApiCA(ApiImpl):
                         tempIndex
                     ]
 
-        vehicle.total_driving_range = (
+        vehicle.total_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state,
-                    "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
-                )
-            ],
+            get_child_value(
+                state,
+                "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
+            ),
         )
 
         vehicle.car_battery_percentage = normalize_battery_soc(
@@ -913,17 +1097,21 @@ class KiaUvoApiCA(ApiImpl):
         vehicle.side_mirror_heater_is_on = get_child_value(
             state, "status.sideMirrorHeat"
         )
+        # lstvhclsts reports seats under seatHeaterVentInfo keyed driver/assist;
+        # Canada is LHD, so driver is front left.
+        seat_info = get_child_value(state, "status.seatHeaterVentInfo") or {}
+        seat_state = get_child_value(state, "status.seatHeaterVentState") or {}
         vehicle.front_left_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "status.seatHeaterVentState.flSeatHeatState")
+            seat_info.get("drvSeatHeatState", seat_state.get("flSeatHeatState"))
         )
         vehicle.front_right_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "status.seatHeaterVentState.frSeatHeatState")
+            seat_info.get("astSeatHeatState", seat_state.get("frSeatHeatState"))
         )
         vehicle.rear_left_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "status.seatHeaterVentState.rlSeatHeatState")
+            seat_info.get("rlSeatHeatState", seat_state.get("rlSeatHeatState"))
         )
         vehicle.rear_right_seat_status = SEAT_STATUS.get(
-            get_child_value(state, "status.seatHeaterVentState.rrSeatHeatState")
+            seat_info.get("rrSeatHeatState", seat_state.get("rrSeatHeatState"))
         )
         # Additional status fields observed in logs (exposed as binary sensors)
         vehicle.accessory_on = get_child_value(state, "status.acc")
@@ -1011,17 +1199,15 @@ class KiaUvoApiCA(ApiImpl):
             vehicle.ev_battery_is_plugged_in = get_child_value(
                 state, "status.evStatus.batteryPlugin"
             )
-            vehicle.ev_driving_range = (
+            vehicle.ev_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.value",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
-                    )
-                ],
+                get_child_value(
+                    state,
+                    "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
+                ),
             )
             vehicle.ev_estimated_current_charge_duration = (
                 get_child_value(state, "status.evStatus.remainTime2.atc.value"),
@@ -1046,24 +1232,22 @@ class KiaUvoApiCA(ApiImpl):
                 get_child_value(state, "status.evStatus.remainTime2.etc3.value"),
                 "m",
             )
-        vehicle.fuel_driving_range = (
+        vehicle.fuel_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state, "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit"
-                )
-            ],
+            get_child_value(
+                state, "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit"
+            ),
         )
         if vehicle.fuel_driving_range is None:
-            vehicle.fuel_driving_range = (
+            vehicle.fuel_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "status.dte.value",
                 ),
-                DISTANCE_UNITS[get_child_value(state, "status.dte.unit")],
+                get_child_value(state, "status.dte.unit"),
             )
 
         vehicle.fuel_level_is_low = get_child_value(state, "status.lowFuelLight")
@@ -1076,17 +1260,17 @@ class KiaUvoApiCA(ApiImpl):
     def _update_vehicle_properties_service(
         self, vehicle: Vehicle, state: dict[str, Any]
     ) -> None:
-        vehicle.odometer = (
+        vehicle.odometer = distance_with_unit(
             get_child_value(state, "currentOdometer"),
-            DISTANCE_UNITS[get_child_value(state, "currentOdometerUnit")],
+            get_child_value(state, "currentOdometerUnit"),
         )
-        vehicle.next_service_distance = (
+        vehicle.next_service_distance = distance_with_unit(
             get_child_value(state, "imatServiceOdometer"),
-            DISTANCE_UNITS[get_child_value(state, "imatServiceOdometerUnit")],
+            get_child_value(state, "imatServiceOdometerUnit"),
         )
-        vehicle.last_service_distance = (
+        vehicle.last_service_distance = distance_with_unit(
             get_child_value(state, "msopServiceOdometer"),
-            DISTANCE_UNITS[get_child_value(state, "msopServiceOdometerUnit")],
+            get_child_value(state, "msopServiceOdometerUnit"),
         )
 
         if vehicle.data is None:
@@ -1223,7 +1407,7 @@ class KiaUvoApiCA(ApiImpl):
         if BRANDS[self.brand] != BRAND_HYUNDAI:
             headers["Referer"] = f"https://{self.BASE_URL}/remote/"
         try:
-            headers["pAuth"] = self._get_pin_token(token, vehicle)
+            headers["pAuth"] = self._get_pin_token(token)
             response = self.sessions.post(url, headers=headers, json={"pin": token.pin})
             response = response.json()
             _LOGGER.debug(f"{DOMAIN} - Get Vehicle Location {response}")
@@ -1234,14 +1418,14 @@ class KiaUvoApiCA(ApiImpl):
             _LOGGER.warning(f"{DOMAIN} - Get vehicle location failed")
             return None
 
-    def _get_pin_token(self, token: Token, vehicle: Vehicle) -> str:
+    def _get_pin_token(self, token: Token) -> str:
         url = self.API_URL + "vrfypin"
+        # App shape (myHyundai CA getOnlyAccessTokenHeader, Genesis CA c.f):
+        # accessToken only, no vehicleId.
         headers = self.API_HEADERS.copy()
         headers["accessToken"] = token.access_token
-        headers["vehicleId"] = vehicle.id
         response = self.sessions.post(url, headers=headers, json={"pin": token.pin})
         response_json = response.json()
-        _LOGGER.debug(f"{DOMAIN} - Received Pin validation response {response_json}")
         self._check_response_for_errors(response_json)
         return cast(str, response_json["result"]["pAuth"])
 
@@ -1258,7 +1442,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         response = self.sessions.post(
             url, headers=headers, data=json.dumps({"pin": token.pin})
@@ -1267,6 +1451,7 @@ class KiaUvoApiCA(ApiImpl):
         response = response.json()
 
         _LOGGER.debug(f"{DOMAIN} - Received lock_action response {response}")
+        self._check_response_for_errors(response)
         return response_headers["transactionId"]
 
     def start_climate(
@@ -1279,7 +1464,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         if options.climate is None:
             options.climate = True
@@ -1311,76 +1496,41 @@ class KiaUvoApiCA(ApiImpl):
             hex_set_temp = get_index_into_hex_temp(
                 self.temperature_range_c_old.index(options.set_temp)
             )
+        # Other G3 EVs try remoteControl first; some (Kona EV, IONIQ 6)
+        # reject it with 6452 and accept hvacInfo.
+        fallback = False
         if vehicle.engine_type == ENGINE_TYPES.EV:
+            model = (vehicle.model or "").replace(" ", "").upper()
+            if model in _CA_REMOTE_CONTROL_CLIMATE_MODELS:
+                body_key = "remoteControl"
+            elif (
+                vehicle.generation == "G3"
+                and vehicle.id not in self._hvac_info_climate_ids
+            ):
+                body_key = "remoteControl"
+                fallback = True
+            else:
+                body_key = "hvacInfo"
             payload: dict[str, Any] = {
                 "pin": token.pin,
-            }
-            climate_settings = {
-                "airCtrl": int(options.climate),
-                "defrost": options.defrost,
-                "heating1": options.heating,
-                "airTemp": {
-                    "value": hex_set_temp,
-                    "unit": 0,
-                    "hvacTempType": 1,
+                body_key: {
+                    "airCtrl": int(options.climate),
+                    "defrost": options.defrost,
+                    "heating1": options.heating,
+                    "airTemp": {
+                        "value": hex_set_temp,
+                        "unit": 0,
+                        "hvacTempType": 1,
+                    },
+                    "igniOnDuration": options.duration,
+                    "seatHeaterVentCMD": {
+                        "drvSeatOptCmd": options.front_left_seat,
+                        "astSeatOptCmd": options.front_right_seat,
+                        "rlSeatOptCmd": options.rear_left_seat,
+                        "rrSeatOptCmd": options.rear_right_seat,
+                    },
                 },
             }
-            if BRANDS[self.brand] == BRAND_KIA:
-                if vehicle.name == "EV9":
-                    payload["remoteControl"] = climate_settings
-                    payload["remoteControl"].update(
-                        {
-                            "igniOnDuration": options.duration,
-                            "seatHeaterVentCMD": {
-                                "drvSeatOptCmd": options.front_left_seat,
-                                "astSeatOptCmd": options.front_right_seat,
-                                "rlSeatOptCmd": options.rear_left_seat,
-                                "rrSeatOptCmd": options.rear_right_seat,
-                            },
-                        }
-                    )
-                else:
-                    payload["hvacInfo"] = climate_settings
-                    payload["hvacInfo"].update(
-                        {
-                            "igniOnDuration": options.duration,
-                            "seatHeaterVentCMD": {
-                                "drvSeatOptCmd": options.front_left_seat,
-                                "astSeatOptCmd": options.front_right_seat,
-                                "rlSeatOptCmd": options.rear_left_seat,
-                                "rrSeatOptCmd": options.rear_right_seat,
-                            },
-                        }
-                    )
-            else:
-                # CA vhcllst reports this model with and without a space
-                # ("IONIQ9" in the Hyundai-Kia-Connect/kia_uvo#2110 dump).
-                if vehicle.model in ("IONIQ 9", "IONIQ9"):
-                    payload["remoteControl"] = climate_settings
-                    payload["remoteControl"].update(
-                        {
-                            "igniOnDuration": options.duration,
-                            "seatHeaterVentCMD": {
-                                "drvSeatOptCmd": options.front_left_seat,
-                                "astSeatOptCmd": options.front_right_seat,
-                                "rlSeatOptCmd": options.rear_left_seat,
-                                "rrSeatOptCmd": options.rear_right_seat,
-                            },
-                        }
-                    )
-                else:
-                    payload["hvacInfo"] = climate_settings
-                    payload["hvacInfo"].update(
-                        {
-                            "igniOnDuration": options.duration,
-                            "seatHeaterVentCMD": {
-                                "drvSeatOptCmd": options.front_left_seat,
-                                "astSeatOptCmd": options.front_right_seat,
-                                "rlSeatOptCmd": options.rear_left_seat,
-                                "rrSeatOptCmd": options.rear_right_seat,
-                            },
-                        }
-                    )
         else:
             payload = {
                 "setting": {
@@ -1399,16 +1549,30 @@ class KiaUvoApiCA(ApiImpl):
                 },
                 "pin": token.pin,
             }
+        response_headers, response = self._post_start_climate(url, headers, payload)
+        error = response.get("error")
+        retry = (
+            fallback and isinstance(error, dict) and error.get("errorCode") == "6452"
+        )
+        if retry:
+            payload["hvacInfo"] = payload.pop("remoteControl")
+            headers["pAuth"] = self._get_pin_token(token)
+            response_headers, response = self._post_start_climate(url, headers, payload)
+        self._check_response_for_errors(response)
+        if retry:
+            self._hvac_info_climate_ids.add(vehicle.id)
+        return response_headers["transactionId"]
+
+    def _post_start_climate(
+        self, url: str, headers: dict[str, Any], payload: dict[str, Any]
+    ) -> tuple[requests.structures.CaseInsensitiveDict[str], dict[str, Any]]:
         _LOGGER.debug(
             f"{DOMAIN} - Planned start_climate payload {self._mask_sensitive_data(payload)}"
         )
-
         response = self.sessions.post(url, headers=headers, data=json.dumps(payload))
-        response_headers = response.headers
-        response = response.json()
-
-        _LOGGER.debug(f"{DOMAIN} - Received start_climate response {response}")
-        return response_headers["transactionId"]
+        body: dict[str, Any] = response.json()
+        _LOGGER.debug(f"{DOMAIN} - Received start_climate response {body}")
+        return response.headers, body
 
     def stop_climate(self, token: Token, vehicle: Vehicle) -> str:
         if vehicle.engine_type == ENGINE_TYPES.EV:
@@ -1418,7 +1582,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         response = self.sessions.post(
             url, headers=headers, data=json.dumps({"pin": token.pin})
@@ -1427,6 +1591,7 @@ class KiaUvoApiCA(ApiImpl):
         response = response.json()
 
         _LOGGER.debug(f"{DOMAIN} - Received stop_climate response: {response}")
+        self._check_response_for_errors(response)
         return response_headers["transactionId"]
 
     def check_action_status(
@@ -1446,11 +1611,9 @@ class KiaUvoApiCA(ApiImpl):
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
         headers["transactionId"] = action_id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
-        response = self.sessions.post(url, headers=headers)
-        response = response.json()
-
-        response = self.sessions.post(url, headers=headers)
+        headers["pAuth"] = self._get_pin_token(token)
+        # A status poll repeats harmlessly; commands below do not opt in.
+        response = self.sessions.post(url, headers=headers, replay_safe=True)
         response = response.json()
 
         response_code = response.get("responseHeader", {}).get("responseCode")
@@ -1489,18 +1652,17 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
-        data = json.dumps({"pin": token.pin})
+        headers["pAuth"] = self._get_pin_token(token)
+        data = {"pin": token.pin}
         _LOGGER.debug(
             f"{DOMAIN} - Planned start_charge payload {self._mask_sensitive_data(data)}"
         )
-        response = self.sessions.post(
-            url, headers=headers, data=json.dumps({"pin": token.pin})
-        )
+        response = self.sessions.post(url, headers=headers, data=json.dumps(data))
         response_headers = response.headers
         response = response.json()
 
         _LOGGER.debug(f"{DOMAIN} - Received start_charge response {response}")
+        self._check_response_for_errors(response)
         return response_headers["transactionId"]
 
     def stop_charge(self, token: Token, vehicle: Vehicle) -> str:
@@ -1508,7 +1670,7 @@ class KiaUvoApiCA(ApiImpl):
         headers = self.API_HEADERS
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
+        headers["pAuth"] = self._get_pin_token(token)
 
         response = self.sessions.post(
             url, headers=headers, data=json.dumps({"pin": token.pin})
@@ -1517,6 +1679,7 @@ class KiaUvoApiCA(ApiImpl):
         response = response.json()
 
         _LOGGER.debug(f"{DOMAIN} - Received stop_charge response {response}")
+        self._check_response_for_errors(response)
         return response_headers["transactionId"]
 
     def _update_vehicle_properties_charge(
@@ -1554,31 +1717,31 @@ class KiaUvoApiCA(ApiImpl):
     def set_charge_limits(
         self, token: Token, vehicle: Vehicle, ac: int, dc: int
     ) -> str:
-        url = self.API_URL + "evc/setsoc"
         headers = self.API_HEADERS.copy()
         headers["accessToken"] = token.access_token
         headers["vehicleId"] = vehicle.id
-        headers["pAuth"] = self._get_pin_token(token, vehicle)
-        # setsoc expects the SPA channel plus portal extras on kiaconnect (Hyundai-Kia-Connect/kia_uvo#957)
-        headers["from"] = "SPA"
-        if BRANDS[self.brand] != BRAND_HYUNDAI:
-            headers["offset"] = "-8"
-            headers["priority"] = "u=1, i"
+        headers["pAuth"] = self._get_pin_token(token)
+        payload: dict[str, Any] = {"pin": token.pin}
+        if BRANDS[self.brand] == BRAND_KIA and vehicle.generation == "G3":
+            # kiaconnect.ca writes Gen3 limits here; evc/setsoc rejects them with 6454
+            url = self.API_URL + "v2/ev/reserv/socset"
             headers["Referer"] = f"https://{self.BASE_URL}/remote/"
-
-        payload = {
-            "tsoc": [
-                {
-                    "plugType": 0,
-                    "level": dc,
-                },
-                {
-                    "plugType": 1,
-                    "level": ac,
-                },
-            ],
-            "pin": token.pin,
-        }
+            payload["targetSOClist"] = [
+                {"plugType": 0, "targetSOClevel": dc},
+                {"plugType": 1, "targetSOClevel": ac},
+            ]
+        else:
+            url = self.API_URL + "evc/setsoc"
+            # setsoc expects the SPA channel plus portal extras on kiaconnect (Hyundai-Kia-Connect/kia_uvo#957)
+            headers["from"] = "SPA"
+            if BRANDS[self.brand] != BRAND_HYUNDAI:
+                headers["offset"] = "-8"
+                headers["priority"] = "u=1, i"
+                headers["Referer"] = f"https://{self.BASE_URL}/remote/"
+            payload["tsoc"] = [
+                {"plugType": 0, "level": dc},
+                {"plugType": 1, "level": ac},
+            ]
 
         _LOGGER.debug(
             f"{DOMAIN} - Planned set_charge_limits payload {self._mask_sensitive_data(payload)}"
@@ -1587,12 +1750,302 @@ class KiaUvoApiCA(ApiImpl):
         response_headers = response.headers
         response = response.json()
         _LOGGER.debug(f"{DOMAIN} - Received set_charge_limits response {response}")
+        self._check_response_for_errors(response)
         return response_headers["transactionId"]
 
-    def _mask_sensitive_data(self, data: dict[str, Any] | str) -> dict[str, Any] | str:
+    def _update_charge_schedule(self, token: Token, vehicle: Vehicle) -> None:
+        url = self.API_URL + "v2/rc/ev/getrescharge"
+        headers = self.API_HEADERS.copy()
+        headers["accessToken"] = token.access_token
+        headers["vehicleId"] = vehicle.id
+        response = self.sessions.get(url, headers=headers)
+        if not response.ok:
+            _LOGGER.debug(f"{DOMAIN} - getrescharge failed: {response.text}")
+            return
+        response_json = response.json()
+        _LOGGER.debug(f"{DOMAIN} - Received getrescharge response {response_json}")
+        if get_child_value(response_json, "responseHeader.responseCode") != 0:
+            return  # not every CA EV offers a charge schedule; keep the update
+        result = response_json.get("result") or {}
+        flag = result.get("reservFlag")
+        vehicle.ev_schedule_charge_enabled = None if flag is None else flag == 1
+        # Flat-body enum, as on the EU EV5-appMode path: 1 = off-peak only
+        mode = result.get("offpeakPowerFlag")
+        vehicle.ev_off_peak_charge_only_enabled = (
+            True if mode == 1 else False if mode == 2 else None
+        )
+        vehicle.ev_off_peak_start_time = _reservation_time(
+            result.get("reservStartTime")
+        )
+        vehicle.ev_off_peak_end_time = _reservation_time(result.get("reservEndTime"))
+
+    def _update_hvac_schedule(self, token: Token, vehicle: Vehicle) -> None:
+        """Scheduled HVAC slots (v2/rc/ev/getreshvac); reservHVACflag enables one slot."""
+        url = self.API_URL + "v2/rc/ev/getreshvac"
+        headers = self.API_HEADERS.copy()
+        headers["accessToken"] = token.access_token
+        headers["vehicleId"] = vehicle.id
+        response = self.sessions.get(url, headers=headers)
+        if not response.ok:
+            _LOGGER.debug(f"{DOMAIN} - getreshvac failed: {response.text}")
+            return
+        response_json = response.json()
+        _LOGGER.debug(f"{DOMAIN} - Received getreshvac response {response_json}")
+        if get_child_value(response_json, "responseHeader.responseCode") != 0:
+            return  # not every CA EV offers the schedule reads; keep the update
+        result = response_json.get("result") or {}
+        for number, prefix in ((1, "ev_first_departure"), (2, "ev_second_departure")):
+            slot = result.get(f"reservedHVACInfo{number}") or {}
+            # Day 9 is the apps' no-days marker (0 = Sunday); an unconfigured
+            # slot carries exactly [9] plus the "0000" time.
+            days = get_child_value(slot, "reservInfo.day")
+            setattr(vehicle, prefix + "_days", None if days == [9] else days or None)
+            setattr(
+                vehicle,
+                prefix + "_time",
+                _reservation_time(get_child_value(slot, "reservInfo.time")),
+            )
+            flag = slot.get("reservHVACflag")
+            setattr(
+                vehicle,
+                prefix + "_climate_enabled",
+                None if flag is None else flag == 1,
+            )
+            hvac_set = slot.get("reservHVACSet") or {}
+            air_temp = hvac_set.get("airTemp") or {}
+            # "OFF" (factory state) becomes None through the setter.
+            setattr(
+                vehicle,
+                prefix + "_climate_temperature",
+                (
+                    air_temp.get("value"),
+                    TEMPERATURE_UNITS.get(air_temp.get("unit")),
+                ),
+            )
+            setattr(vehicle, prefix + "_climate_defrost", hvac_set.get("defrost"))
+
+    def schedule_charging_and_climate(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        options: ScheduleChargingClimateRequestOptions,
+    ) -> str:
+        """Set the charge window (v2/rc/ev/reschargeset) and HVAC slots (v2/rc/ev/reshvacset)."""
+        charge_active, climate_active = _schedule_charging_scopes(options)
+        if not charge_active and not climate_active:
+            raise ValueError("no schedule changes requested")
+        transaction_id = ""
+        if charge_active:
+            _fill_schedule_options_from_vehicle(options, vehicle, scopes=("charge",))
+            start, end = options.off_peak_start_time, options.off_peak_end_time
+            assert start is not None and end is not None
+            url = self.API_URL + "v2/rc/ev/reschargeset"
+            headers = self.API_HEADERS.copy()
+            headers["accessToken"] = token.access_token
+            headers["vehicleId"] = vehicle.id
+            headers["pAuth"] = self._get_pin_token(token)
+            payload = {
+                "reservFlag": 1 if options.charging_enabled else 0,
+                "offpeakPowerFlag": 1 if options.off_peak_charge_only_enabled else 2,
+                "reservStartTime": _reservation_time_body(start),
+                "reservEndTime": _reservation_time_body(end),
+                "pin": token.pin,
+            }
+            _LOGGER.debug(
+                f"{DOMAIN} - Planned reschargeset payload {self._mask_sensitive_data(payload)}"
+            )
+            response = self.sessions.post(
+                url, headers=headers, data=json.dumps(payload)
+            )
+            response_json = response.json()
+            _LOGGER.debug(f"{DOMAIN} - Received reschargeset response {response_json}")
+            self._check_response_for_errors(response_json)
+            transaction_id = response.headers["transactionId"]
+        if climate_active:
+            _guard_schedule_temperature(options, vehicle)
+            _fill_schedule_options_from_vehicle(options, vehicle, scopes=("climate",))
+            departures = []
+            for departure in (options.first_departure, options.second_departure):
+                assert departure is not None  # the climate fill creates both
+                departures.append(departure)
+            temperature_unit = _vehicle_temperature_unit(vehicle) or 0
+
+            def _hvac_set(
+                dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
+            ) -> dict[str, Any]:
+                temp = dep.temperature if dep.temperature is not None else 21.0
+                if temperature_unit == 0:
+                    # The CA apps pick off a 17-32 °C table in 0.5 °C steps;
+                    # round to the step. The FATC 17-27 clamp is EU-only.
+                    temp = round(temp * 2.0) / 2.0
+                # airCtrl: the app sends the car's stored value back (1 in
+                # every capture); reservHVACflag is the enable.
+                return {
+                    "airCtrl": 1,
+                    "defrost": bool(dep.defrost),
+                    "airTemp": {"value": f"{temp:.1f}", "unit": temperature_unit},
+                }
+
+            url = self.API_URL + "v2/rc/ev/reshvacset"
+            headers = self.API_HEADERS.copy()
+            headers["accessToken"] = token.access_token
+            headers["vehicleId"] = vehicle.id
+            headers["pAuth"] = self._get_pin_token(token)
+            payload = {
+                "pin": token.pin,
+                **{
+                    key: {
+                        "reservHVACflag": 1 if dep.climate_enabled else 0,
+                        "reservInfo": {
+                            "day": dep.days,
+                            "time": _reservation_time_body(cast("dt.time", dep.time)),
+                        },
+                        "reservHVACSet": _hvac_set(dep),
+                    }
+                    for key, dep in (
+                        ("reservedHVACInfo1", departures[0]),
+                        ("reservedHVACInfo2", departures[1]),
+                    )
+                },
+            }
+            _LOGGER.debug(
+                f"{DOMAIN} - Planned reshvacset payload {self._mask_sensitive_data(payload)}"
+            )
+            response = self.sessions.post(
+                url, headers=headers, data=json.dumps(payload)
+            )
+            response_json = response.json()
+            _LOGGER.debug(f"{DOMAIN} - Received reshvacset response {response_json}")
+            self._check_response_for_errors(response_json)
+            transaction_id = response.headers["transactionId"]
+        return transaction_id
+
+    def _vehicle_headers(self, token: Token, vehicle: Vehicle) -> dict[str, str | None]:
+        """Headers for the vehicle-scoped calls: access token + vehicle id."""
+        headers = self.API_HEADERS.copy()
+        headers["accessToken"] = token.access_token
+        headers["vehicleId"] = vehicle.id
+        return headers
+
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        """Read the CA vehicle profile (sltvhcl) and update the vehicle.
+
+        sltvhcl is the CA per-vehicle profile rather than an SVM endpoint:
+        it carries featuresModel (ParkingSvm, Fod, ...), the per-seat
+        heat/vent options, hvacTempType, strgWhlHeatingOption and
+        photoUrl/trim. Only the SVM capability is mapped so far — further
+        values belong in _update_vehicle_profile_properties, so the fetch
+        stays the same.
+        """
+        url = self.API_URL + "sltvhcl"
+        response = self.sessions.post(
+            url, headers=self._vehicle_headers(token, vehicle)
+        )
+        raise_for_http_status(response, "vehicle profile")
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        self._update_vehicle_profile_properties(
+            vehicle, response_json.get("result") or {}
+        )
+
+    def _update_vehicle_profile_properties(
+        self, vehicle: Vehicle, profile: dict[str, Any]
+    ) -> None:
+        # The flag the app gates its Surround View menu on. Reading the
+        # profile is what makes this per-vehicle rather than per-region.
+        vehicle.supports.svm = _profile_has_feature(profile, "ParkingSvm")
+
+    def get_svm_details(self, token: Token, vehicle: Vehicle) -> SVMDetails:
+        """Return the latest stored SVM capture and its metadata.
+
+        POST rfc/lastmcrsvm lists the captures the server holds for the
+        vehicle; the newest one is parsed into SVMDetails. This is a cached
+        read — the car is not contacted and does not wake.
+        """
+        url = self.API_URL + "rfc/lastmcrsvm"
+        response = self.sessions.post(
+            url, headers=self._vehicle_headers(token, vehicle)
+        )
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        _LOGGER.debug(
+            f"{DOMAIN} - get_svm_details response: {redact_svm_metadata(response_json)}"
+        )
+        return parse_svm_response(response_json)
+
+    def request_svm_capture(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        acknowledged_warning: bool = False,
+    ) -> SVMDetails:
+        """Trigger a fresh SVM capture and return the resulting image.
+
+        The official app verifies the PIN (vrfypin) and then POSTs
+        rfc/fndmcrsvm with only the access token and the vehicle id; the
+        server wakes the car, takes the capture and stores it, and the new
+        image is read back through get_svm_details.
+
+        Raises:
+            SafetyAcknowledgmentError: acknowledged_warning is False.
+            APIError: the server refused the request. A capture that is
+                already pending carries its own error code, which is not
+                mapped to DuplicateRequestError yet.
+            RequestTimeoutError: no new capture appeared within the timeout.
+        """
+        if not acknowledged_warning:
+            raise SafetyAcknowledgmentError(
+                "request_svm_capture requires acknowledged_warning=True"
+            )
+
+        # Freshness baseline; a car with no stored capture yet has none, and
+        # then any capture the poll returns counts as new.
+        baseline_time: dt.datetime | None = None
+        baseline_raw: str | None = None
+        try:
+            baseline = self.get_svm_details(token, vehicle)
+        except APIError:
+            _LOGGER.debug(f"{DOMAIN} - No baseline SVM capture available")
+        else:
+            baseline_time = baseline.captured_at
+            baseline_raw = baseline.captured_at_raw
+
+        # The app verifies the PIN before asking for a capture; the request
+        # itself carries only the access token and the vehicle id.
+        self._get_pin_token(token)
+        url = self.API_URL + "rfc/fndmcrsvm"
+        response = self.sessions.post(
+            url, headers=self._vehicle_headers(token, vehicle)
+        )
+        response_json = response.json()
+        self._check_response_for_errors(response_json)
+        _LOGGER.debug(
+            f"{DOMAIN} - request_svm_capture transaction: "
+            f"{response.headers.get('transactionId')}"
+        )
+
+        time.sleep(self._SVM_INITIAL_WAIT_SECONDS)
+        elapsed = self._SVM_INITIAL_WAIT_SECONDS
+        while elapsed < self._SVM_POLL_TIMEOUT_SECONDS:
+            try:
+                details = self.get_svm_details(token, vehicle)
+            except APIError:
+                details = None
+            if details is not None and (
+                (baseline_time is None and baseline_raw is None)
+                or svm_is_fresh(details, baseline_time, baseline_raw)
+            ):
+                return details
+            time.sleep(self._SVM_POLL_INTERVAL_SECONDS)
+            elapsed += self._SVM_POLL_INTERVAL_SECONDS
+
+        raise RequestTimeoutError(
+            "SVM capture did not produce a new image within "
+            f"{self._SVM_POLL_TIMEOUT_SECONDS} seconds"
+        )
+
+    def _mask_sensitive_data(self, data: dict[str, Any]) -> dict[str, Any]:
         """Create a copy of data with sensitive fields masked for logging."""
-        if isinstance(data, str):
-            return data
         import copy
 
         masked = copy.deepcopy(data)

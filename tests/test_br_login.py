@@ -380,3 +380,11 @@ class TestControlToken:
 
         assert br_api._ensure_control_token(token) == "Bearer ct2"
         br_api.session.put.assert_called_once()
+
+    def test_rejected_pin_surfaces_err_code(self, br_api):
+        br_api.session = MagicMock()
+        br_api.session.put.return_value = _resp(
+            400, {"errCode": "4004", "errMsg": "Invalid PIN"}
+        )
+        with pytest.raises(AuthenticationError, match="PIN verification failed"):
+            br_api._ensure_control_token(self._token())

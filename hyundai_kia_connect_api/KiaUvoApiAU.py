@@ -9,7 +9,6 @@ from zoneinfo import ZoneInfo
 
 from .ApiImpl import ApiImplSession, ClimateRequestOptions
 from .ApiImplType1 import (
-    USER_AGENT_OK_HTTP,
     ApiImplType1,
     _check_response_for_errors,
     _retry_on_device_id_error,
@@ -27,6 +26,7 @@ from .const import (
     REGION_NZ,
     REGIONS,
     SEAT_LOCATION,
+    USER_AGENT_OK_HTTP,
 )
 from .exceptions import AuthenticationError
 from .Token import Token
@@ -46,6 +46,12 @@ class KiaUvoApiAU(ApiImplType1):
     temperature_range = tuple(x * 0.5 for x in range(34, 54))
 
     DRIVING_INFO_ALLTIME_KEY: str = "drivingInfoDetail"
+
+    def _vehicle_from_spa_entry(self, entry: dict[str, Any]) -> Vehicle:
+        vehicle = super()._vehicle_from_spa_entry(entry)
+        # The AU backend applies ignitionDuration (Hyundai-Kia-Connect/kia_uvo#2063).
+        vehicle.supports.climate_duration_setting = True
+        return vehicle
 
     def __init__(self, region: int, brand: int, language: str) -> None:
         super().__init__()
@@ -287,10 +293,25 @@ class KiaUvoApiAU(ApiImplType1):
     def charge_port_action(
         self, token: Token, vehicle: Vehicle, action: CHARGE_PORT_ACTION
     ) -> str:
-        # TODO: needs verification
-        url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/portdoor"
-
-        payload = {"action": action.value, "deviceId": token.device_id}
+        payload: dict[str, Any]
+        if vehicle.ccu_ccs2_protocol_support:
+            # CCS2 vehicles (EV9, IONIQ 9, ...) ignore the legacy
+            # /control/portdoor call: the gateway answers resCode 0000 but the
+            # car never acts on it (hyundai_kia_connect_api#1684). The Kia
+            # Connect AU app (com.kia.kiaconnect.aus) sends the charge port
+            # door to /ccs2/control/portdoor with {"command": "open"|"close"}
+            # and no deviceId. Vehicles without CCS2 keep the legacy request.
+            url = (
+                self.SPA_API_URL_V2
+                + "vehicles/"
+                + vehicle.id
+                + "/ccs2/control/portdoor"
+            )
+            payload = {"command": action.value}
+        else:
+            # TODO: needs verification
+            url = self.SPA_API_URL_V2 + "vehicles/" + vehicle.id + "/control/portdoor"
+            payload = {"action": action.value, "deviceId": token.device_id}
         _LOGGER.debug(f"{DOMAIN} - Charge Port Action Request: {payload}")
         response = self.session.post(
             url, json=payload, headers=self._get_control_headers(token, vehicle)
@@ -322,17 +343,26 @@ class KiaUvoApiAU(ApiImplType1):
             and vehicle.ccu_ccs2_protocol_support
         ):
             return super().start_climate(token, vehicle, options)
-        return self._post_engine_command(
-            token,
-            vehicle,
-            {
-                "command": "start",
-                "ignitionDuration": 5 if options.duration is None else options.duration,
-                "hvacCtrl": 0 if options.climate is False else 1,
-                "windshieldFrontDefogState": bool(options.defrost),
-                "drvSeatLoc": self._get_drv_seat_loc(vehicle),
-            },
-        )
+        payload: dict[str, Any] = {
+            "command": "start",
+            "ignitionDuration": 5 if options.duration is None else options.duration,
+            "hvacCtrl": 0 if options.climate is False else 1,
+            "windshieldFrontDefogState": bool(options.defrost),
+            "drvSeatLoc": self._get_drv_seat_loc(vehicle),
+        }
+        # The app sends the setpoint as a string, and only with HVAC on.
+        if options.set_temp is not None and options.climate is not False:
+            # "LO" and "HI" (maximum cooling/heating) are setpoints, not numbers.
+            payload["hvacTemp"] = (
+                options.set_temp
+                if options.set_temp in ("LO", "HI")
+                else str(float(options.set_temp))
+            )
+            payload["hvacTempType"] = (
+                1 if options.hvac_temp_type is None else options.hvac_temp_type
+            )
+            payload["tempUnit"] = "C"
+        return self._post_engine_command(token, vehicle, payload)
 
     def stop_climate(self, token: Token, vehicle: Vehicle) -> str:
         if not (
@@ -344,6 +374,8 @@ class KiaUvoApiAU(ApiImplType1):
 
     def _get_drv_seat_loc(self, vehicle: Vehicle) -> SEAT_LOCATION:
         """Australia uses RHD vehicles regardless of the odometer unit."""
+        if vehicle.driver_seat_location is not None:
+            return vehicle.driver_seat_location
         return SEAT_LOCATION.RIGHT
 
     def _get_cookies(self) -> dict[str, Any]:

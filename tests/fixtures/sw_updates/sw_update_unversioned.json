@@ -1,0 +1,100 @@
+{
+    "status": 200,
+    "valid": "N",
+    "message": "success",
+    "data": [
+        {
+            "genNm": "Sportage HEV 2026~2027",
+            "vehlNm": "SPORTAGE",
+            "genCarImg": "https://update.kia.com/s3/upload/global/carimg/20260701/u9rxagnwdb5wsiwy9w4z9uxg.png",
+            "subCarImg": "https://update.kia.com/s3/static/no-image/vehicle-veil-km.png",
+            "genCarNo": 2429,
+            "disCarNo": null,
+            "vin": "TESTVIN0000000002",
+            "saleCd": null,
+            "carYear": "25",
+            "newCarYn": "Y",
+            "updateScheduledYn": null,
+            "usrSwVersion": null,
+            "usrSwNotiNoEnc": null,
+            "usrSwPostDate": null,
+            "usrCamSwVersion": null,
+            "swInfo": [
+                {
+                    "swTp": "0",
+                    "wipl": "Y",
+                    "pfmCd": "PFM23",
+                    "pfmNm": "ccNC Navigation",
+                    "dvs": null,
+                    "notiNoEnc": "wgux9v",
+                    "postDate": "2026.11",
+                    "endYn": "N",
+                    "downInfo": ["com.hyundai.update.nau://<redacted>"],
+                    "rearYn": "N",
+                    "downYn": "Y",
+                    "mcd": 101834,
+                    "swVer": [
+                        "NQ5E.ERT.ccNC_Lite.001.002.260828",
+                        "NQ5E.EUR.ccNC.001.002.260828",
+                        "NQ5EMY27.ERT.ccNC_Lite.001.002.260828",
+                        "NQ5EMY27.EUR.ccNC.001.002.260828"
+                    ]
+                }
+            ],
+            "prodYear": "27",
+            "wiPl": "N",
+            "disYn": null,
+            "fsc": "<redacted>",
+            "bcarNo": null,
+            "lcorp": "kia"
+        },
+        {
+            "genNm": "Sportage PHEV 2026~2027",
+            "vehlNm": "SPORTAGE",
+            "genCarImg": "https://update.kia.com/s3/upload/global/carimg/20260701/r9fitjadlassgcj8ovoiq4a0.png",
+            "subCarImg": "https://update.kia.com/s3/static/no-image/vehicle-veil-km.png",
+            "genCarNo": 2430,
+            "disCarNo": null,
+            "vin": "TESTVIN0000000002",
+            "saleCd": null,
+            "carYear": "25",
+            "newCarYn": "Y",
+            "updateScheduledYn": null,
+            "usrSwVersion": null,
+            "usrSwNotiNoEnc": null,
+            "usrSwPostDate": null,
+            "usrCamSwVersion": null,
+            "swInfo": [
+                {
+                    "swTp": "0",
+                    "wipl": "Y",
+                    "pfmCd": "PFM23",
+                    "pfmNm": "ccNC Navigation",
+                    "dvs": null,
+                    "notiNoEnc": "wgux9v",
+                    "postDate": "2026.11",
+                    "endYn": "N",
+                    "downInfo": ["com.hyundai.update.nau://<redacted>"],
+                    "rearYn": "N",
+                    "downYn": "Y",
+                    "mcd": 101835,
+                    "swVer": [
+                        "NQ5E.ERT.ccNC_Lite.001.002.260828",
+                        "NQ5E.EUR.ccNC.001.002.260828",
+                        "NQ5EMY27.ERT.ccNC_Lite.001.002.260828",
+                        "NQ5EMY27.EUR.ccNC.001.002.260828"
+                    ]
+                }
+            ],
+            "prodYear": "27",
+            "wiPl": "N",
+            "disYn": null,
+            "fsc": "<redacted>",
+            "bcarNo": null,
+            "lcorp": "kia"
+        }
+    ],
+    "_fixture_meta": {
+        "source": "live POST update.hyundai.com/api/search/vin, KM/EU/EN, Sportage MY2027 VIN, 2026-12-24; the portal does not know the car's current version (usrSwVersion null); VIN placeholdered, downInfo/fsc redacted"
+    }
+}

@@ -42,7 +42,7 @@ _LOGGER = logging.getLogger(__name__)
 
 @dataclass
 class ClimateRequestOptions:
-    set_temp: float | None = None
+    set_temp: float | str | None = None
     duration: int | None = None
     defrost: bool | None = None
     climate: bool | None = None
@@ -507,6 +507,10 @@ class ApiImpl:
         Required for Kia USA as key is session specific"""
         return
 
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        """Update the vehicle from its region vehicle profile data."""
+        return
+
     def update_vehicle_with_cached_state(self, token: Token, vehicle: Vehicle) -> None:
         """Get cached vehicle data and update Vehicle instance with it"""
         raise NotImplementedError(
@@ -607,31 +611,34 @@ class ApiImpl:
     ) -> None:
         if vehicle.location_latitude and vehicle.location_longitude:
             if (
-                vehicle.geocode
-                and vehicle.location_latitude == vehicle._geocode_latitude
+                vehicle.location_latitude == vehicle._geocode_latitude
                 and vehicle.location_longitude == vehicle._geocode_longitude
             ):  # previous coordinates are the same, so keep last valid vehicle.geocode
                 _LOGGER.debug(f"{DOMAIN} - Keeping last geocode location")
             elif GEO_LOCATION_PROVIDERS[provider] == OPENSTREETMAP:
-                email_parameter = ""
+                params: dict[str, str | float | int] = {
+                    "lat": vehicle.location_latitude,
+                    "lon": vehicle.location_longitude,
+                    "format": "json",
+                    "addressdetails": 1,
+                    "zoom": 18,
+                }
                 if use_email is True:
-                    email_parameter = "&email=" + token.username
-
-                url = (
-                    "https://nominatim.openstreetmap.org/reverse?lat="
-                    + str(vehicle.location_latitude)
-                    + "&lon="
-                    + str(vehicle.location_longitude)
-                    + "&format=json&addressdetails=1&zoom=18"
-                    + email_parameter
-                )
+                    params["email"] = token.username
                 headers = {"user-agent": "curl/7.81.0"}
-                response = requests.get(url, headers=headers, timeout=(5, 15))
+                response = requests.get(
+                    "https://nominatim.openstreetmap.org/reverse",
+                    params=params,
+                    headers=headers,
+                    timeout=(5, 15),
+                )
                 try:
                     response = response.json()
                 except JSONDecodeError:
                     _LOGGER.warning(f"{DOMAIN} - failed geocode openstreetmap")
                     vehicle.geocode = None
+                    vehicle._geocode_latitude = None
+                    vehicle._geocode_longitude = None
                 else:
                     vehicle.geocode = (
                         get_child_value(response, "display_name"),
@@ -660,6 +667,8 @@ class ApiImpl:
                     except Exception as ex:
                         _LOGGER.warning(f"{DOMAIN} - failed geocode Google: {ex}")
                         vehicle.geocode = None
+                        vehicle._geocode_latitude = None
+                        vehicle._geocode_longitude = None
 
     def lock_action(
         self, token: Token, vehicle: Vehicle, action: VEHICLE_LOCK_ACTION
@@ -727,21 +736,37 @@ class ApiImpl:
         """Return the driver seat location for drvSeatLoc payloads.
 
         "L" for LHD (left-hand drive), "R" for RHD (right-hand drive).
-        Derived from the vehicle's reported odometer unit: mile-based markets
-        (UK, Ireland) are RHD, kilometre-based markets are LHD.
+        ``vehicle.driver_seat_location`` from the vehicle profile wins when
+        it is set. Otherwise the value comes from the odometer unit:
+        mile-based markets (UK, Ireland) are RHD, kilometre-based markets
+        are LHD.
 
         This base implementation covers EU and CN. RHD regions that use
         kilometres (AU, IN) override this method to return SEAT_LOCATION.RIGHT
-        directly, because the km/miles signal would incorrectly resolve to
-        LEFT.
+        when the profile did not set a side, because the km/miles signal
+        would incorrectly resolve to LEFT.
 
         Falls back to LEFT when the odometer unit is unavailable (e.g. the
         cached state response did not include it), which is correct for the
         LHD majority of EU/CN markets.
         """
+        if vehicle.driver_seat_location is not None:
+            return vehicle.driver_seat_location
         if vehicle.odometer_unit in (DISTANCE_UNITS[2], DISTANCE_UNITS[3]):
             return SEAT_LOCATION.RIGHT
         return SEAT_LOCATION.LEFT
+
+    def _row1_physical_seat_names(self, vehicle: Vehicle) -> tuple[str, str]:
+        """CCS2 Row1 names for the physical (left, right) sides.
+
+        Window, door and seat Row1 blocks are keyed Driver/Passenger.
+        ``front_left_*`` / ``front_right_*`` are physical sides.
+        The side comes from ``_get_drv_seat_loc``, which prefers the
+        profile field ``vehicle.driver_seat_location`` when it is set.
+        """
+        if self._get_drv_seat_loc(vehicle) == SEAT_LOCATION.RIGHT:
+            return "Passenger", "Driver"
+        return "Driver", "Passenger"
 
     def set_windows_state(
         self, token: Token, vehicle: Vehicle, options: WindowRequestOptions
@@ -919,6 +944,12 @@ class ApiImpl:
     def get_svm_details(self, token: Token, vehicle: Vehicle) -> SVMDetails:
         """Return the latest SVM composite image and metadata."""
         raise NotImplementedError("get_svm_details is not implemented for this region")
+
+    def update_sw_update_info(self, vehicle: Vehicle) -> None:
+        """Refresh the infotainment update fields from the update portal."""
+        raise NotImplementedError(
+            "update_sw_update_info is not implemented for this region"
+        )
 
     def request_svm_capture(
         self,

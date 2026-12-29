@@ -33,7 +33,9 @@ from .ApiImpl import (
     WindowRequestOptions,
     _fill_schedule_options_from_vehicle,
 )
+from .ApiImplType1 import _check_response_for_errors
 from .cci_auth import CciAuthMixin
+from .driving_insight_eu import DrivingInsightMixin
 
 if TYPE_CHECKING:
     from .gspa.cipher_keys import GspaCipher
@@ -42,6 +44,8 @@ from .cci_fingerprint import (
     is_gate_rejection,
 )
 from .const import (
+    BRAND_HYUNDAI,
+    BRAND_KIA,
     BRANDS,
     CHARGE_PORT_ACTION,
     CHARGING_CONNECTOR_LOCK_STATE,
@@ -49,12 +53,14 @@ from .const import (
     DISTANCE_UNITS,
     DOMAIN,
     ENGINE_TYPES,
+    EU_LEGACY_SPA_APPS,
     LAMP_MODE,
     ORDER_STATUS,
     PRESSURE_SCALES,
-    SEAT_LOCATION,
+    SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
+    USER_AGENT_OK_HTTP,
     VALET_MODE_ACTION,
     VEHICLE_LOCK_ACTION,
     WINDOW_STATE,
@@ -72,6 +78,9 @@ from .exceptions import (
     ConsentRequiredError,
     DuplicateRequestError,
     InvalidAPIResponseError,
+    NoDataFound,
+    RateLimitingError,
+    RequestTimeoutError,
     ServiceTemporaryUnavailable,
     UnsupportedControlError,
 )
@@ -84,6 +93,8 @@ from .svm import (
     _parse_image_sizes,
     redact_svm_metadata,
 )
+from .svm import parse_svm_timestamp as _parse_gspa_svm_timestamp
+from .sw_update_portal_eu import SwUpdatePortalMixin
 from .Token import Token
 from .utils import (
     bool_or_none,
@@ -92,16 +103,23 @@ from .utils import (
     float_or_none,
     get_child_value,
     int_or_none,
+    legacy_spa_registration_request,
+    legacy_spa_stamp,
     normalize_battery_soc,
     normalize_battery_soh,
     parse_datetime,
+    parse_distance_unit,
     pressure_or_none,
+    raise_for_http_status,
+    refine_dte_distance,
+    rounded_climate_temperature,
+    to_driver_passenger,
 )
 from .Vehicle import Vehicle
 
 _LOGGER = logging.getLogger(__name__)
 
-USER_AGENT_OK_HTTP: str = "okhttp/3.12.0"
+
 USER_AGENT_MOZILLA: str = (
     "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/120.0.0.0 Mobile Safari/537.36"
@@ -124,54 +142,6 @@ SUPPORTED_LANGUAGES_LIST = [
     "fi",
     "pt",
 ]
-
-
-def _parse_gspa_svm_timestamp(value: Any) -> dt.datetime | None:
-    """Parse a GSPA SVM timestamp (media-set ``date`` or ``gpsDetail.time``).
-
-    Shapes seen in the EU response: 14-digit ``yyyyMMddHHmmss`` strings
-    (assumed UTC) and epoch-millisecond numbers. The location endpoints
-    append ``.mmm`` milliseconds — ``yyyyMMddHHmmss.mmm``. ISO 8601 strings
-    are accepted as a fallback. Returns None for anything unparsable.
-    """
-    if value is None:
-        return None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
-            seconds = int(value)
-        except (TypeError, ValueError, OverflowError):
-            return None
-        if seconds > 1e12:  # epoch ms — checked by magnitude, not by field name
-            seconds //= 1000
-        try:
-            return dt.datetime.fromtimestamp(seconds, tz=dt.UTC)
-        except (OverflowError, OSError, ValueError):
-            return None
-    if isinstance(value, str):
-        if len(value) == 14 and value.isdigit():
-            try:
-                return dt.datetime.strptime(value, "%Y%m%d%H%M%S").replace(
-                    tzinfo=dt.UTC
-                )
-            except ValueError:
-                return None
-        if (
-            len(value) == 18
-            and value[:14].isdigit()
-            and value[14] == "."
-            and value[15:].isdigit()
-        ):
-            try:
-                return dt.datetime.strptime(value, "%Y%m%d%H%M%S.%f").replace(
-                    tzinfo=dt.UTC
-                )
-            except ValueError:
-                return None
-        try:
-            return dt.datetime.fromisoformat(value)
-        except ValueError:
-            return None
-    return None
 
 
 def _parse_valet_mode(value: Any) -> bool | None:
@@ -237,11 +207,14 @@ def parse_svm_detail(detail: dict[str, Any]) -> SVMDetails:
     )
 
 
-class GspaApiEU(CciAuthMixin, ApiImpl):
+class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl):
     """Shared EU implementation using the OneApp (CCI) login flow
     and the GSPA secure-request layer."""
 
     data_timezone = dt.UTC
+    # The owner-facing update catalog is brand-global; the brand
+    # code differs (stamped on the brand classes).
+    SW_UPDATE_PORTAL_HOST = "https://update.hyundai.com"
 
     # Remote control ships per brand only after live verification of the
     # GSPA command layer on that brand. Subclasses flip this to True.
@@ -298,6 +271,19 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         "4004": (DuplicateRequestError, "GSPA duplicate"),
         "403": (AuthenticationError, "GSPA auth/stamp"),
         "404": (UnsupportedControlError, "GSPA not supported"),
+        "401-001": (
+            AuthenticationTokenExpiredError,
+            "GSPA access token invalid",
+        ),
+        "408-000": (RequestTimeoutError, "GSPA request timeout"),
+        "429-003": (RateLimitingError, "GSPA hourly request limit"),
+        "429-004": (RateLimitingError, "GSPA daily request limit"),
+        "409-000": (
+            DuplicateRequestError,
+            "GSPA OTA update duplicate request",
+        ),
+        "404-003": (NoDataFound, "GSPA no data found"),
+        "404-004": (NoDataFound, "GSPA data not found"),
     }
 
     # Endpoints authenticated with standard GSPA headers (bearer) instead of
@@ -359,6 +345,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         # requests.Session keeping cookies across the Service Hub calls.
         self._service_hub_tid: str | None = None
         self._service_hub_session: requests.Session | None = None
+        self._legacy_spa_device_id: str = ""
 
         self.session = ApiImplSession()
 
@@ -429,6 +416,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             f"&redirect_uri={redirect_uri}&lang=en&state=ccsp&country=de"
         )
         auth_resp = s.get(auth_url, allow_redirects=True)
+        self._raise_for_server_error(auth_resp, "IDPConnect authorize")
         if "abusing" in auth_resp.text.lower() or "/error?status=400" in auth_resp.url:
             raise AuthenticationBlockedError(
                 "IDPConnect authorize was blocked by the WAF ('abusing request'). "
@@ -437,6 +425,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
 
         # Step 2: RSA public key
         resp = s.get(f"{host}/auth/api/v1/accounts/certs")
+        self._raise_for_server_error(resp, "RSA certs")
         if resp.status_code != 200:
             raise AuthenticationCertificateError(
                 f"API error: failed to fetch RSA certs: HTTP {resp.status_code}. "
@@ -473,6 +462,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             },
             allow_redirects=False,
         )
+        self._raise_for_server_error(resp, "Signin")
         if resp.status_code != 302:
             raise AuthenticationSigninError(
                 f"Signin failed: HTTP {resp.status_code}. Check username and password."
@@ -624,6 +614,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             vehicle.supports.window_control = False
             vehicle.supports.valet_mode = True
             vehicle.supports.svm = False
+            vehicle.supports.sw_update_info = bool(self.SW_UPDATE_PORTAL_BRAND_CODE)
             vehicles.append(vehicle)
 
         return vehicles
@@ -726,11 +717,14 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
 
         CCI flow: POST v2/auth/token-refresh with the full token set,
         then re-exchange the CCS token. Falls back to full login if
-        the refresh token is missing or the exchange fails.
+        the refresh token is missing or the exchange fails, except on a
+        server error (5xx), which is raised.
         """
         if token.cci_access_token or getattr(token, "non_ccs_token", None):
             try:
                 return self._refresh_cci_token(token)
+            except ServiceTemporaryUnavailable:
+                raise
             except Exception as ex:
                 if "4111" in str(ex):
                     # 4111 = credentials expired; the refresh_token itself is
@@ -798,6 +792,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 json=body,
                 timeout=(5, 30),
             )
+        self._raise_for_server_error(resp, "CCI token refresh")
         if resp.status_code != 200:
             raise AuthenticationError(
                 f"CCI token refresh failed: HTTP {resp.status_code} — {resp.text[:200]}"
@@ -961,7 +956,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             return
         if valid_until.tzinfo is None:
             valid_until = valid_until.replace(tzinfo=dt.UTC)
-        if valid_until - dt.timedelta(seconds=60) <= dt.datetime.now(dt.UTC):
+        # valid_until already sits CCI_TOKEN_REFRESH_MARGIN_SECONDS before the
+        # server-side expiry, so no further margin here.
+        if valid_until <= dt.datetime.now(dt.UTC):
             raise AuthenticationTokenExpiredError(
                 "CCS token expired — refresh required"
             )
@@ -972,9 +969,16 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         Classification (HTTP status / resCode / rc -> typed exception):
           401                       -> AuthenticationError
           "400-004"/"4004"          -> DuplicateRequestError (queued duplicate)
+          "401-001"                 -> AuthenticationTokenExpiredError
           resCode "403-*"           -> AuthenticationError (stamp/auth failure)
           "no update info" in msg   -> APIError (no pending OTA — business state)
+          "404-003"/"404-004"       -> NoDataFound
           resCode "404-*"           -> UnsupportedControlError
+          "408-000"                 -> RequestTimeoutError
+          "409-000"                 -> DuplicateRequestError
+          "429-003"/"429-004"       -> RateLimitingError (hard quota windows:
+                                      the transient 429 bursts stay
+                                      vehicle-scoped APIError)
           5xx HTTP / resCode "5-*"  -> ServiceTemporaryUnavailable
           else                      -> APIError with the raw server message
 
@@ -1493,7 +1497,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         """
         self._validate_ccs_token(token)
         try:
-            return self._gspa_get(
+            payload = self._gspa_get(
                 token, vehicle, "status/vehicles/{carId}/stored-status"
             )
         except AuthenticationError:
@@ -1501,6 +1505,8 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - GSPA stored-status failed")
             return None
+        _LOGGER.debug(f"{DOMAIN} - GSPA stored-status response: {payload}")
+        return payload
 
     def _request_status_upload(self, token: Token, vehicle: Vehicle) -> None:
         """Ask the car to upload a fresh status (best effort).
@@ -1527,6 +1533,101 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         # stored-status endpoint is the only location source (#1331).
         if get_child_value(state, "Location.GeoCoord.Latitude") is None:
             self._update_vehicle_gspa_location(token, vehicle)
+
+    def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
+        """Legacy-SPA vehicle profile on ccapi:8080 — the source of
+        clmtCtrlOption and drvSeatLoc.
+        Authenticated with a legacy app identity (pre-CCI stamp +
+        lazily registered legacy-SPA device id; the CCI uuid is unknown to
+        ccapi:8080) and the CCS token from the login exchange. Genesis is
+        skipped: no verified legacy-SPA profile read.
+        """
+        if BRANDS[self.brand] not in (BRAND_KIA, BRAND_HYUNDAI):
+            return
+        params = EU_LEGACY_SPA_APPS[BRANDS[self.brand]]
+        host, port = params[4], params[5]
+        response = self.session.get(
+            f"https://{host}:{port}/api/v1/spa/vehicles/{vehicle.id}/profile",
+            headers=self._get_legacy_profile_headers(token, vehicle),
+        )
+        raise_for_http_status(response, "vehicle profile")
+        profile = response.json()
+        _check_response_for_errors(profile)
+        vehicle.driver_seat_location = SEAT_LOCATIONS.get(
+            get_child_value(profile, "resMsg.vinInfo.0.option.drvSeatLoc")
+        )
+        level = int_or_none(
+            get_child_value(profile, "resMsg.vinInfo.0.option.clmtCtrlOption")
+        )
+        vehicle.supports.climate_duration_setting = (
+            None if level is None else level == 1
+        )
+        # Best-effort refinement: the legacy read above already hard-fails
+        # on auth/http, so a carinfo failure stays silent.
+        try:
+            self._update_capabilities_from_carinfo(token, vehicle)
+        except Exception:
+            _LOGGER.debug(f"{DOMAIN} - GSPA carinfo supports update failed")
+
+    def _get_legacy_profile_headers(
+        self, token: Token, vehicle: Vehicle
+    ) -> dict[str, Any]:
+        (
+            legacy_service_id,
+            legacy_app_id,
+            cfb,
+            _push_type,
+            host,
+            port,
+        ) = EU_LEGACY_SPA_APPS[BRANDS[self.brand]]
+        return {
+            "Authorization": token.access_token,
+            "ccsp-service-id": legacy_service_id,
+            "ccsp-application-id": legacy_app_id,
+            "Stamp": legacy_spa_stamp(cfb, legacy_app_id),
+            "ccsp-device-id": self._get_legacy_spa_device_id(),
+            "Host": f"{host}:{port}",
+            "Connection": "Keep-Alive",
+            "Accept-Encoding": "gzip",
+            "Ccuccs2protocolsupport": str(vehicle.ccu_ccs2_protocol_support or 0),
+            "User-Agent": USER_AGENT_OK_HTTP,
+        }
+
+    def _get_legacy_spa_device_id(self) -> str:
+        if not self._legacy_spa_device_id:
+            (
+                legacy_service_id,
+                legacy_app_id,
+                cfb,
+                push_type,
+                host,
+                port,
+            ) = EU_LEGACY_SPA_APPS[BRANDS[self.brand]]
+            base_url = f"{host}:{port}"
+            headers, payload = legacy_spa_registration_request(
+                base_url,
+                legacy_app_id,
+                cfb,
+                legacy_service_id,
+                push_type,
+                str(uuid.uuid4())[:64],
+            )
+            response = self.session.post(
+                f"https://{base_url}/api/v1/spa/notifications/register",
+                headers=headers,
+                json=payload,
+            )
+            if response.status_code != 200:
+                _LOGGER.debug(
+                    f"{DOMAIN} - legacy device register failed:"
+                    f" HTTP {response.status_code}"
+                )
+                return ""
+            response_json = response.json()
+            self._legacy_spa_device_id = response_json.get("resMsg", {}).get(
+                "deviceId", ""
+            )
+        return self._legacy_spa_device_id
 
     def _get_location_stored_status(
         self, token: Token, vehicle: Vehicle
@@ -1729,7 +1830,11 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         try:
             sw = self.get_software_version(token, vehicle)
             if sw and isinstance(sw, dict):
-                vehicle.software_version = sw.get("softwareVersion")
+                # Live response has currentHeadUnitVersion, not softwareVersion.
+                vehicle.software_version = sw.get("currentHeadUnitVersion") or sw.get(
+                    "softwareVersion"
+                )
+                vehicle.map_version = sw.get("currentMapVersion")
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - GSPA software_version update failed")
 
@@ -1755,6 +1860,8 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             except Exception:
                 vehicle._valet_failed = True
                 _LOGGER.debug(f"{DOMAIN} - GSPA valet_status update failed")
+
+        self._update_di_data(token, vehicle)
 
     # ------------------------------------------------------------------
     # CCS2 property parser (shared by Hyundai and Kia CCI)
@@ -1802,7 +1909,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         outside_temp_unit = get_child_value(state, "Cabin.HVAC.OutsideTemperature.Unit")
         vehicle.outside_temperature = (
             outside_temp,
-            TEMPERATURE_UNITS[outside_temp_unit],
+            TEMPERATURE_UNITS.get(outside_temp_unit),
         )
 
         defrost_is_on = get_child_value(state, "Body.Windshield.Front.Defog.State")
@@ -1830,24 +1937,25 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         elif defrost_rear_is_on == 1:
             vehicle.back_window_heater_is_on = True
 
-        vehicle.front_left_seat_status = SEAT_STATUS[
-            get_child_value(state, "Cabin.Seat.Row1.Driver.Climate.State")
-        ]
-        vehicle.front_right_seat_status = SEAT_STATUS[
-            get_child_value(state, "Cabin.Seat.Row1.Passenger.Climate.State")
-        ]
-        vehicle.rear_left_seat_status = SEAT_STATUS[
+        row1_left, row1_right = self._row1_physical_seat_names(vehicle)
+        vehicle.front_left_seat_status = SEAT_STATUS.get(
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_left}.Climate.State")
+        )
+        vehicle.front_right_seat_status = SEAT_STATUS.get(
+            get_child_value(state, f"Cabin.Seat.Row1.{row1_right}.Climate.State")
+        )
+        vehicle.rear_left_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row2.Left.Climate.State")
-        ]
-        vehicle.rear_right_seat_status = SEAT_STATUS[
+        )
+        vehicle.rear_right_seat_status = SEAT_STATUS.get(
             get_child_value(state, "Cabin.Seat.Row2.Right.Climate.State")
-        ]
+        )
 
         vehicle.front_left_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Driver.Open"
+            state, f"Cabin.Door.Row1.{row1_left}.Open"
         )
         vehicle.front_right_door_is_open = get_child_value(
-            state, "Cabin.Door.Row1.Passenger.Open"
+            state, f"Cabin.Door.Row1.{row1_right}.Open"
         )
         vehicle.back_left_door_is_open = get_child_value(
             state, "Cabin.Door.Row2.Left.Open"
@@ -1857,13 +1965,13 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
 
         vehicle.front_left_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Driver.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Driver.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_left}.Lock") is not None
             else None
         )
         vehicle.front_right_door_is_locked = (
-            not bool(get_child_value(state, "Cabin.Door.Row1.Passenger.Lock"))
-            if get_child_value(state, "Cabin.Door.Row1.Passenger.Lock") is not None
+            not bool(get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock"))
+            if get_child_value(state, f"Cabin.Door.Row1.{row1_right}.Lock") is not None
             else None
         )
         vehicle.back_left_door_is_locked = (
@@ -1885,13 +1993,13 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
 
         vehicle.hood_is_open = get_child_value(state, "Body.Hood.Open")
-        _open = get_child_value(state, "Cabin.Window.Row1.Driver.Open")
-        _level = get_child_value(state, "Cabin.Window.Row1.Driver.OpenLevel")
+        _open = get_child_value(state, f"Cabin.Window.Row1.{row1_left}.Open")
+        _level = get_child_value(state, f"Cabin.Window.Row1.{row1_left}.OpenLevel")
         vehicle.front_left_window_is_open = bool(_open) if _open is not None else None
         if _level and _level > 0 and not _open:
             vehicle.front_left_window_is_open = True  # vented
-        _open = get_child_value(state, "Cabin.Window.Row1.Passenger.Open")
-        _level = get_child_value(state, "Cabin.Window.Row1.Passenger.OpenLevel")
+        _open = get_child_value(state, f"Cabin.Window.Row1.{row1_right}.Open")
+        _level = get_child_value(state, f"Cabin.Window.Row1.{row1_right}.OpenLevel")
         vehicle.front_right_window_is_open = bool(_open) if _open is not None else None
         if _level and _level > 0 and not _open:
             vehicle.front_right_window_is_open = True  # vented
@@ -2097,20 +2205,26 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         elif charging_door_state == 1:
             vehicle.ev_charge_port_door_is_open = True
 
-        dte_total = get_child_value(state, "Drivetrain.FuelSystem.DTE.Total")
-        if dte_total is not None:
-            vehicle.total_driving_range = (
-                float(dte_total),
-                DISTANCE_UNITS[
-                    get_child_value(state, "Drivetrain.FuelSystem.DTE.Unit")
-                ],
-            )
-        fuel_dte = get_child_value(state, "Drivetrain.FuelSystem.DTE.Fuel")
-        if fuel_dte is not None:
-            vehicle.fuel_driving_range = (
-                float(fuel_dte),
-                vehicle.total_driving_range_unit,
-            )
+        dte_unit = parse_distance_unit(
+            get_child_value(state, "Drivetrain.FuelSystem.DTE.Unit")
+        )
+        dte_total = refine_dte_distance(
+            get_child_value(state, "Drivetrain.FuelSystem.DTE.Total")
+        )
+        vehicle.total_driving_range = (
+            (dte_total, dte_unit)
+            if dte_total is not None and dte_unit is not None
+            else (None, None)
+        )
+        fuel_dte = refine_dte_distance(
+            get_child_value(state, "Drivetrain.FuelSystem.DTE.Fuel")
+        )
+        # an invalid or missing fuel reading clears the stale value too
+        vehicle.fuel_driving_range = (
+            (fuel_dte, dte_unit)
+            if fuel_dte is not None and dte_unit is not None
+            else (None, None)
+        )
         if vehicle.engine_type == ENGINE_TYPES.EV:
             vehicle.ev_driving_range = (
                 vehicle.total_driving_range,
@@ -2177,7 +2291,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.Electric.SmartGrid.RealTimePower"
         )
         if ev_charging_power is not None:
-            vehicle.ev_charging_power = float(ev_charging_power)
+            vehicle.ev_charging_power = float_or_none(ev_charging_power)
         vehicle.ev_v2l_discharge_limit = get_child_value(
             state, "Green.Electric.SmartGrid.VehicleToLoad.DischargeLimitation.SoC"
         )
@@ -2197,12 +2311,22 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             get_child_value(state, "Green.Electric.SmartGrid.VehicleToLoad.Mode")
         )
         vehicle.ev_target_range_charge_AC = (
-            get_child_value(state, "Green.ChargingInformation.DTE.TargetSoC.Standard"),
-            DISTANCE_UNITS[get_child_value(state, "Drivetrain.FuelSystem.DTE.Unit")],
+            (
+                get_child_value(
+                    state, "Green.ChargingInformation.DTE.TargetSoC.Standard"
+                ),
+                dte_unit,
+            )
+            if dte_unit is not None
+            else (None, None)
         )
         vehicle.ev_target_range_charge_DC = (
-            get_child_value(state, "Green.ChargingInformation.DTE.TargetSoC.Quick"),
-            DISTANCE_UNITS[get_child_value(state, "Drivetrain.FuelSystem.DTE.Unit")],
+            (
+                get_child_value(state, "Green.ChargingInformation.DTE.TargetSoC.Quick"),
+                dte_unit,
+            )
+            if dte_unit is not None
+            else (None, None)
         )
         departure1_enable = get_child_value(
             state, "Green.Reservation.Departure.Schedule1.Enable"
@@ -2223,7 +2347,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 state, "Green.Reservation.Departure.Schedule1.HVAC.Temperature.Unit"
             )
             vehicle.ev_first_departure_climate_temperature = (
-                float(departure1_hvac_temp),
+                float_or_none(departure1_hvac_temp),
                 TEMPERATURE_UNITS.get(departure1_unit, TEMPERATURE_UNITS[0]),
             )
         departure2_hvac_temp = get_child_value(
@@ -2234,7 +2358,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 state, "Green.Reservation.Departure.Schedule2.HVAC.Temperature.Unit"
             )
             vehicle.ev_second_departure_climate_temperature = (
-                float(departure2_hvac_temp),
+                float_or_none(departure2_hvac_temp),
                 TEMPERATURE_UNITS.get(departure2_unit, TEMPERATURE_UNITS[0]),
             )
 
@@ -2495,7 +2619,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.BatteryManagement.BatteryPackVoltage"
         )
         if bat_pack_voltage is not None:
-            vehicle.ev_battery_pack_voltage = int(bat_pack_voltage)
+            vehicle.ev_battery_pack_voltage = int_or_none(bat_pack_voltage)
 
         chiller_rpm = get_child_value(state, "Green.BatteryManagement.ChillerRPM")
         if chiller_rpm is not None:
@@ -2509,12 +2633,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             bat_temp_max = bat_temp_max.get("Raw")
         if bat_temp_min is not None:
             vehicle.ev_battery_temperature_min = (
-                int(bat_temp_min),
+                int_or_none(bat_temp_min),
                 TEMPERATURE_UNITS[0],
             )
         if bat_temp_max is not None:
             vehicle.ev_battery_temperature_max = (
-                int(bat_temp_max),
+                int_or_none(bat_temp_max),
                 TEMPERATURE_UNITS[0],
             )
 
@@ -2527,7 +2651,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         )
         if bat_water_temp is not None:
             vehicle.ev_battery_water_temperature = (
-                int(bat_water_temp),
+                int_or_none(bat_water_temp),
                 TEMPERATURE_UNITS[0],
             )
 
@@ -2544,17 +2668,19 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.PowerConsumption.Moment.ClimateAirConditioning"
         )
         if ev_power_ac is not None:
-            vehicle.ev_power_consumption_air_conditioning = float(ev_power_ac)
+            vehicle.ev_power_consumption_air_conditioning = float_or_none(ev_power_ac)
         ev_power_cooling = get_child_value(
             state, "Green.PowerConsumption.Moment.BatteryCooling"
         )
         if ev_power_cooling is not None:
-            vehicle.ev_power_consumption_battery_cooling = float(ev_power_cooling)
+            vehicle.ev_power_consumption_battery_cooling = float_or_none(
+                ev_power_cooling
+            )
         ev_power_heater = get_child_value(
             state, "Green.PowerConsumption.Moment.BatteryHeater"
         )
         if ev_power_heater is not None:
-            vehicle.ev_power_consumption_battery_heater = float(ev_power_heater)
+            vehicle.ev_power_consumption_battery_heater = float_or_none(ev_power_heater)
 
         winter_mode = get_child_value(
             state, "Green.BatteryManagement.WinterModeOperation"
@@ -2589,12 +2715,12 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             state, "Green.Electric.SmartGrid.TotalPowerConsumption"
         )
         if total_consumed is not None:
-            vehicle.total_power_consumed = float(total_consumed)
+            vehicle.total_power_consumed = float_or_none(total_consumed)
         total_regen = get_child_value(
             state, "Green.Electric.SmartGrid.TotalPowerRegeneration"
         )
         if total_regen is not None:
-            vehicle.total_power_regenerated = float(total_regen)
+            vehicle.total_power_regenerated = float_or_none(total_regen)
 
         # Charging.State 0 or a disconnected connector block a stale
         # RemainTime (kia_uvo #2094).
@@ -2826,16 +2952,22 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
     # Remote control (GSPA) — climate / engine / pet care
     # ------------------------------------------------------------------
 
-    @staticmethod
     def _build_seat_climate_info(
-        options: ClimateRequestOptions,
+        self, vehicle: Vehicle, options: ClimateRequestOptions
     ) -> dict[str, Any] | None:
-        """Map ClimateRequestOptions seat fields to the seatClimateInfo shape."""
+        """Map ClimateRequestOptions seat fields to the seatClimateInfo shape.
+
+        The options are physical sides; the front wire keys are driver/passenger.
+        """
+        drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
+        drv_seat, psg_seat = to_driver_passenger(
+            drv_seat_loc, options.front_left_seat, options.front_right_seat
+        )
         info: dict[str, Any] = {}
-        if options.front_left_seat is not None:
-            info["drvSeatClimateState"] = options.front_left_seat
-        if options.front_right_seat is not None:
-            info["psgSeatClimateState"] = options.front_right_seat
+        if drv_seat is not None:
+            info["drvSeatClimateState"] = drv_seat
+        if psg_seat is not None:
+            info["psgSeatClimateState"] = psg_seat
         if options.rear_left_seat is not None:
             info["rlSeatClimateState"] = options.rear_left_seat
         if options.rear_right_seat is not None:
@@ -2870,7 +3002,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
             body["strgWhlHeating"] = options.steering_wheel
         if options.side_rear_mirror_heating is not None:
             body["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-        seat_info = self._build_seat_climate_info(options)
+        seat_info = self._build_seat_climate_info(vehicle, options)
         if seat_info:
             body["seatClimateInfo"] = seat_info
         if options.set_temp is not None:
@@ -2897,6 +3029,14 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         Accepts the same climate fields as start_climate plus hvacCtrl
         (options.climate) — confirmed endpoint shape.
         """
+        # The app's remote-start panel needs either engine flag.
+        if (
+            vehicle.supports.engine_start is False
+            and vehicle.supports.engine_climate_start is False
+        ):
+            raise UnsupportedControlError(
+                "Vehicle capability reports remote start unsupported"
+            )
         body: dict[str, Any] = {"command": "start"}
         if options:
             if options.set_temp is not None:
@@ -2923,7 +3063,7 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
                 body["strgWhlHeating"] = options.steering_wheel
             if options.side_rear_mirror_heating is not None:
                 body["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-            seat_info = self._build_seat_climate_info(options)
+            seat_info = self._build_seat_climate_info(vehicle, options)
             if seat_info:
                 body["seatClimateInfo"] = seat_info
             if options.set_temp is not None:
@@ -2935,6 +3075,13 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         return self._gspa_control_command(token, vehicle, "engine", body)
 
     def stop_engine(self, token: Token, vehicle: Vehicle) -> str:
+        if (
+            vehicle.supports.engine_stop is False
+            and vehicle.supports.engine_climate_stop is False
+        ):
+            raise UnsupportedControlError(
+                "Vehicle capability reports remote stop unsupported"
+            )
         return self._gspa_control_command(token, vehicle, "engine", {"command": "stop"})
 
     def start_pet_care(
@@ -3027,15 +3174,13 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         """
         body: dict[str, Any] = {"command": "open"}
         drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
-        drv_key, psg_key = (
-            ("psgSeatWindow", "drvSeatWindow")
-            if drv_seat_loc == SEAT_LOCATION.RIGHT
-            else ("drvSeatWindow", "psgSeatWindow")
+        drv_state, psg_state = to_driver_passenger(
+            drv_seat_loc, options.front_left, options.front_right
         )
-        if options.front_left is not None:
-            body[drv_key] = options.front_left.value
-        if options.front_right is not None:
-            body[psg_key] = options.front_right.value
+        if drv_state is not None:
+            body["drvSeatWindow"] = drv_state.value
+        if psg_state is not None:
+            body["psgSeatWindow"] = psg_state.value
         if options.back_left is not None:
             body["rlSeatWindow"] = options.back_left.value
         if options.back_right is not None:
@@ -3154,10 +3299,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         if options.temperature_unit is None:
             options.temperature_unit = 0
 
-        temperature: float = options.temperature
-        if options.temperature_unit == 0:
-            temperature = round(temperature * 2.0) / 2.0
-            temperature = max(17.0, min(27.0, temperature))
+        temperature = rounded_climate_temperature(
+            options.temperature, options.temperature_unit
+        )
 
         def _make_reserv_info(
             dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
@@ -3232,10 +3376,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         if options.defrost is None:
             options.defrost = False
 
-        temperature: float = options.temperature
-        if options.temperature_unit == 0:
-            temperature = round(temperature * 2.0) / 2.0
-            temperature = max(17.0, min(27.0, temperature))
+        temperature = rounded_climate_temperature(
+            options.temperature, options.temperature_unit
+        )
 
         def _make_engine_reserv_info(
             dep: ScheduleChargingClimateRequestOptions.DepartureOptions,
@@ -3362,13 +3505,9 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         departures = [first_departure, second_departure]
         departure_times = [d.time or dt.time() for d in departures]
 
-        temperature: float = options.temperature
-        if options.temperature_unit == 0:
-            temperature = round(temperature * 2.0) / 2.0
-            if temperature > 27.0:
-                temperature = 27.0
-            elif temperature < 17.0:
-                temperature = 17.0
+        temperature = rounded_climate_temperature(
+            options.temperature, options.temperature_unit
+        )
 
         return {
             "reservChargeInfo": {
@@ -3469,6 +3608,152 @@ class GspaApiEU(CciAuthMixin, ApiImpl):
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - GSPA ota-updates GET failed")
             return None
+
+    def _get_carinfo(self, token: Token, vehicle: Vehicle) -> dict[str, Any] | None:
+        """GET /gspa/v1/vehicles/{carId}/profile — GSPA carinfo payload."""
+        self._validate_ccs_token(token)
+        try:
+            return self._gspa_get(token, vehicle, "vehicles/{carId}/profile")
+        except AuthenticationError:
+            raise
+        except Exception:
+            _LOGGER.debug(f"{DOMAIN} - GSPA carinfo fetch failed")
+            return None
+
+    # The carinfo controlOption booleans the app SDK presents are derived
+    # client-side (CarInfoListApiResponseKt.toCarInfoControlIntoResponse —
+    # Derivation inputs: basic (modelType, country), option flags,
+    # serviceOption flags, appMode (nullable -> the SDK AppMode.find
+    # fallback GEN2).
+
+    # App-mode semantics folded from com.hmg.ccs.sdk.core.AppMode:
+    #   engine-remote panel off for these modes (isSupportRemoteEngineControl
+    #   false), engine-panel EU-production exclusion honored separately.
+    _APP_MODE_ENGINE_OFF: ClassVar[frozenset[str]] = frozenset(
+        {
+            "GEN1",
+            "MOZEN",
+            "GEN2",
+            "FE",
+            "PSEV",
+            "EV2",
+            "EV3",
+            "PHEV4",
+        }
+    )
+
+    def _update_capabilities_from_carinfo(self, token: Token, vehicle: Vehicle) -> None:
+        """Derive vehicle.supports from the carinfo profile.
+
+        The derived values only refine items left unknown (None) by the
+        per-brand stamps; block values do not clobber brand-level statements.
+        """
+        data = self._get_carinfo(token, vehicle)
+        if not isinstance(data, dict):
+            return
+        vin_info = data.get("vinInfo")
+        if not isinstance(vin_info, dict):
+            return
+        derived = self._derive_control_capabilities(vin_info)
+        for item, value in derived.items():
+            if getattr(vehicle.supports, item, None) is None:
+                setattr(vehicle.supports, item, value)
+
+    # ------------------------------------------------------------------
+    # CCS2 property parser (shared by Hyundai and Kia CCI)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _derive_control_capabilities(vin_info: dict[str, Any]) -> dict[str, bool]:
+        """Derive the vehicle.supports capabilities from a carinfo profile.
+
+        Mirrors the app SDK's toCarInfoControlIntoResponse for the flags
+        with a VehicleManager call home. Inputs are the wire blocks the
+        profile carries (option, serviceOption, basic, appMode); app-mode
+        is nullable on the wire and the SDK falls back to GEN2.
+        """
+        option = vin_info.get("option") or {}
+        service = vin_info.get("serviceOption") or {}
+        basic = vin_info.get("basic") or {}
+        if not isinstance(basic, dict):
+            basic = {}
+        app_mode = vin_info.get("appMode") or "GEN2"
+        model_type = basic.get("modelType")
+        country = basic.get("country")
+        remote_control = option.get("remoteControl")
+        air_control_type = option.get("airControlType")
+        light_block = service.get("remoteLightControlOption")
+
+        def _service_int(name: str) -> int | None:
+            value = service.get(name)
+            return value if isinstance(value, int) else None
+
+        out: dict[str, bool] = {}
+
+        # Engine panel: the app gates it by app-mode, then airControlType +
+        # remoteControl=="1", and the SDK keeps it off for EU-production
+        # outside Turkey regardless of flags. FE sits inside the engine-off
+        # set; the SDK keeps the engine panel off for FE regardless of flags.
+        engine_supported = (
+            app_mode not in GspaApiEU._APP_MODE_ENGINE_OFF and country == "tr"
+        )
+
+        def _engine(air: str) -> bool:
+            return (
+                engine_supported and air_control_type == air and remote_control == "1"
+            )
+
+        out["engine_climate_start"] = _engine("1")
+        out["engine_climate_stop"] = _engine("1")
+        out["engine_start"] = _engine("0")
+        out["engine_stop"] = _engine("0")
+
+        # Climate start: model family EV/ER; PHEV ("PE") only with the
+        # PTC heater option on the EU backend.
+        climate = model_type in ("EV", "ER") or (
+            model_type == "PE" and option.get("ptcOption") == 1
+        )
+        out["climate_start"] = climate
+        out["climate_stop"] = climate
+
+        charge_port = (
+            model_type in ("EV", "ER") and _service_int("chargePortDoorOption") == 1
+        )
+        out["charge_port_open"] = charge_port
+        out["charge_port_close"] = charge_port
+        out["charge_start"] = charge_port
+        out["charge_stop"] = charge_port
+
+        battery = (
+            model_type in ("EV", "ER")
+            and option.get("batteryPreconditioningOption") == 2
+        )
+        out["battery_conditioning"] = battery
+
+        out["hazard"] = option.get("lightOnlyAvailable") != 1 and light_block != 0
+        out["horn_light"] = option.get("hornLightAvailable") != 1 and light_block != 0
+        # tailLampOff is literal true in the app derivation.
+        out["lamp_off"] = True
+
+        window_safety2 = option.get("windowSafetyOption2")
+        window_safety1 = option.get("windowSafetyOption1")
+        if window_safety1 is None:
+            window_safety1 = option.get("windowSafetyOption")
+        window_control_option = service.get("windowControlOption")
+        if window_safety2 in (3, 4):
+            out["window_control"] = option.get("rearWindowCurtainOption") in (0, 1)
+        elif window_safety1 == 1:
+            out["window_control"] = window_control_option is None or (
+                isinstance(window_control_option, int)
+                and 0 <= window_control_option <= 3
+            )
+        else:
+            out["window_control"] = False
+
+        out["frunk_open"] = (
+            model_type in ("EV", "ER") and option.get("frunkOption") == 1
+        )
+        return out
 
     def get_software_version(
         self, token: Token, vehicle: Vehicle

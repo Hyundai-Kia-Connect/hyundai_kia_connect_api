@@ -1,0 +1,34 @@
+{
+    "status": 200,
+    "valid": "N",
+    "message": "success",
+    "data": [
+        {
+            "genNm": "sportage hev/phev",
+            "vehlNm": "SPORTAGE HEV/PHEV",
+            "genCarImg": "https://update.kia.com/s3/static/no-image/vehicle-veil-km.png",
+            "subCarImg": "https://update.kia.com/s3/static/no-image/vehicle-veil-km.png",
+            "genCarNo": null,
+            "disCarNo": null,
+            "vin": "TESTVIN0000000003",
+            "saleCd": null,
+            "carYear": "22",
+            "newCarYn": "N",
+            "updateScheduledYn": null,
+            "usrSwVersion": null,
+            "usrSwNotiNoEnc": null,
+            "usrSwPostDate": null,
+            "usrCamSwVersion": null,
+            "swInfo": [],
+            "prodYear": "24",
+            "wiPl": "N",
+            "disYn": null,
+            "fsc": "<redacted>",
+            "bcarNo": null,
+            "lcorp": null
+        }
+    ],
+    "_fixture_meta": {
+        "source": "live POST update.hyundai.com/api/search/vin, KM/EU/EN, Sportage HEV VIN from a public listing, 2026-12-24; no software published for the gen (swInfo empty); VIN placeholdered, downInfo/fsc redacted"
+    }
+}

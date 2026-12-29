@@ -52,7 +52,9 @@ def _cci_session(certs_resp: MagicMock, signin_resp: MagicMock) -> MagicMock:
     The authorize response is a non-WAF page (empty text, clean url) so the
     WAF-detection check in _login_with_password does not trigger.
     """
-    authorize_resp = MagicMock(text="", url="https://idpconnect-eu.kia.com/authorize")
+    authorize_resp = MagicMock(
+        status_code=200, text="", url="https://idpconnect-eu.kia.com/authorize"
+    )
     session = MagicMock()
     session.get.side_effect = [authorize_resp, certs_resp]
     session.post.return_value = signin_resp

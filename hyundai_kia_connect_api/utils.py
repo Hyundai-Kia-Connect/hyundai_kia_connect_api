@@ -1,13 +1,71 @@
 """utils.py"""
 
+import base64
 import datetime
 import logging
 import re
+import uuid
 from collections.abc import Sequence
 from enum import IntEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+import requests
+
+from .const import DISTANCE_UNITS, SEAT_LOCATION, USER_AGENT_OK_HTTP
+
+if TYPE_CHECKING:
+    from .Vehicle import Vehicle
+
+from .exceptions import (
+    APIError,
+    AuthenticationError,
+    HyundaiKiaException,
+    RateLimitingError,
+    ServiceTemporaryUnavailable,
+    UnsupportedControlError,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def raise_for_http_status(
+    response: requests.Response,
+    context: str,
+    *,
+    expected: int | None = None,
+    error: type[HyundaiKiaException] = APIError,
+) -> None:
+    """Raise a typed exception when an HTTP response has a failure status.
+
+    Accepts any 2xx, or only ``expected`` when given (e.g. 302 for a
+    sign-in redirect). 429 and 5xx are server-side conditions, so they
+    raise RateLimitingError / ServiceTemporaryUnavailable even when the
+    call is part of login: re-entering credentials would not fix them.
+    A 401 raises ``error`` if it is an AuthenticationError, otherwise
+    AuthenticationError. Everything else raises ``error``.
+    Body-level result codes stay with each region's own checks.
+    """
+    status = response.status_code
+    ok = status == expected if expected is not None else 200 <= status < 300
+    if ok:
+        return
+    message = f"{context} failed: HTTP {status} — {(response.text or '')[:200]}"
+    if status == 429:
+        raise RateLimitingError(message)
+    if status >= 500:
+        raise ServiceTemporaryUnavailable(message)
+    if status == 401 and not issubclass(error, AuthenticationError):
+        raise AuthenticationError(message)
+    raise error(message)
+
+
+def raise_if_capabilities_say_no(vehicle: "Vehicle", item: str, label: str) -> None:
+    """Raise when the capability block reports the feature off.
+
+    Only an explicit False raises; unknown (None) and True proceed.
+    """
+    if getattr(vehicle.supports, item, None) is False:
+        raise UnsupportedControlError(f"Vehicle capability reports {label} unsupported")
 
 
 def to_int_enum[T: IntEnum](
@@ -41,6 +99,15 @@ def get_child_value(data: Any, key: str) -> Any:
             except Exception:
                 return None
     return value
+
+
+def to_driver_passenger[T](
+    drv_seat_loc: SEAT_LOCATION, left: T, right: T
+) -> tuple[T, T]:
+    """Order physical (left, right) front values as (driver, passenger)."""
+    if drv_seat_loc == SEAT_LOCATION.RIGHT:
+        return right, left
+    return left, right
 
 
 def window_is_open(
@@ -189,6 +256,47 @@ def normalize_battery_soc(
     return int(value)
 
 
+def parse_distance_unit(raw: Any) -> str | None:
+    """Map a wire distance-unit code to a length unit, or None (#1606).
+
+    The vendor apps default an unmapped unit code to km; here an unmapped
+    code instead means the distance cannot be interpreted, so ranges are
+    reported unknown. None and 0 are known "unspecified" codes (silent)."""
+    unit = DISTANCE_UNITS.get(raw)
+    if unit is None and raw not in DISTANCE_UNITS:
+        _LOGGER.warning(
+            "Unknown distance unit %r; reporting affected ranges as unknown",
+            raw,
+        )
+    return unit
+
+
+def distance_with_unit(value: Any, raw_unit: Any) -> tuple[Any, str | None]:
+    """Pair a distance with its unit; an unmapped unit code makes both unknown."""
+    unit = parse_distance_unit(raw_unit)
+    if unit is None and raw_unit not in DISTANCE_UNITS:
+        return None, None
+    return value, unit
+
+
+def refine_dte_distance(value: Any, *, ev: bool = False) -> float | None:
+    """Drop 12-bit DTE sentinels and out-of-domain values.
+
+    Vendor apps treat 4095 (total/ICE) and 1023 (EV-only) as invalid
+    readings from the car's 12-bit DTE field and display 0 or "--";
+    here a sentinel becomes unknown: a fake 0 km range is worse for
+    automations than a missing one (#1606)."""
+    dte = float_or_none(value)
+    if dte is None:
+        return None
+    if dte == 4095 or (ev and dte == 1023):
+        _LOGGER.warning("DTE sentinel value %s treated as unknown", dte)
+        return None
+    if dte < 0 or dte > 4094:
+        return None
+    return dte
+
+
 def normalize_battery_soh(value: Any) -> Any:
     """Return an EV battery state of health, or None if it isn't a real reading.
 
@@ -199,6 +307,21 @@ def normalize_battery_soh(value: Any) -> Any:
     if soh is None or not 0 < soh <= 100:
         return None
     return value
+
+
+def rounded_climate_temperature(temp: float, unit: int | None) -> float:
+    """Round a departure-climate temperature to the 0.5 °C step over the
+    17-27 °C range the FATC departure endpoints accept; Fahrenheit
+    passes through unchanged.
+    """
+    if unit != 0:
+        return temp
+    temp = round(temp * 2.0) / 2.0
+    if temp > 27.0:
+        temp = 27.0
+    elif temp < 17.0:
+        temp = 17.0
+    return temp
 
 
 def get_hex_temp_into_index(value: str | None) -> int | None:
@@ -331,3 +454,37 @@ def parse_date_br(date_string: str, tz: datetime.timezone) -> datetime.datetime 
             )
 
     return None
+
+
+def legacy_spa_stamp(cfb: bytes, app_id: str) -> str:
+    """Stamp header value: base64(CFB XOR "app-id:epoch")."""
+    stamp_base = f"{app_id}:{int(datetime.datetime.now().timestamp())}".encode()
+    return base64.b64encode(bytes(a ^ b for a, b in zip(cfb, stamp_base))).decode()
+
+
+def legacy_spa_registration_request(
+    base_url: str,
+    app_id: str,
+    cfb: bytes,
+    service_id: str,
+    push_type: str,
+    push_reg_id: str,
+    stamp: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Headers and payload for a legacy-SPA device register POST."""
+    headers = {
+        "ccsp-service-id": service_id,
+        "ccsp-application-id": app_id,
+        "Stamp": stamp or legacy_spa_stamp(cfb, app_id),
+        "Content-Type": "application/json;charset=UTF-8",
+        "Host": base_url,
+        "Connection": "Keep-Alive",
+        "Accept-Encoding": "gzip",
+        "User-Agent": USER_AGENT_OK_HTTP,
+    }
+    payload = {
+        "pushRegId": push_reg_id,
+        "pushType": push_type,
+        "uuid": str(uuid.uuid4()),
+    }
+    return headers, payload
