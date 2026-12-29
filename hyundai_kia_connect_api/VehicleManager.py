@@ -264,7 +264,9 @@ class VehicleManager:
                 self._refresh_failure = (self.token, monotonic() + delay, copy(error))
                 raise
             self._refresh_failure = None
-            return refreshed
+        if refreshed and self._push_session is not None:
+            self._push_session.token_changed()
+        return refreshed
 
     def _check_and_refresh_token(self) -> bool:
         if self.token is None:
