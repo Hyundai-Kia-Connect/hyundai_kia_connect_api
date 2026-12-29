@@ -15,6 +15,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import math
 import re
 import uuid
 from time import sleep, time
@@ -1410,19 +1411,44 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             token, vehicle.ccu_ccs2_protocol_support or 0
         )
 
+        location_poll = endpoint == "location/vehicles/{carId}/update-status"
         response = requests.get(url, headers=headers, params=params, timeout=timeout)
         if response.status_code == 401:
             raise AuthenticationError("GSPA: Token expired or invalid")
+        if location_poll and response.status_code == 429:
+            raise RateLimitingError("GSPA location request rate limited")
         try:
             data: dict[str, Any] = response.json()
         except ValueError:
+            if location_poll:
+                raise InvalidAPIResponseError(
+                    "GSPA location response is not JSON"
+                ) from None
             raise APIError(
                 f"GSPA error: HTTP {response.status_code} "
                 f"non-JSON body: {response.text[:200]!r}"
             )
+        if location_poll and (
+            not isinstance(data, dict) or not isinstance(data.get("metaInfo"), dict)
+        ):
+            raise InvalidAPIResponseError("GSPA location response has no metaInfo")
         meta: dict[str, Any] = data.get("metaInfo", {})
         res_code = meta.get("resCode", "")
 
+        if location_poll and (
+            response.status_code >= 400 or meta.get("retCode") != "S"
+        ):
+            # 403-006 is a location-specific duplicate in the live capture.
+            if res_code in ("403-006", "400-004"):
+                raise DuplicateRequestError("GSPA location request duplicated")
+            if response.status_code == 403 or str(res_code).startswith("403"):
+                raise AuthenticationError("GSPA location request rejected")
+            if str(res_code).startswith("429"):
+                raise RateLimitingError("GSPA location request rate limited")
+            # Reuse the common mapping without including server payload or VIN.
+            self._raise_gspa_error(
+                response.status_code, {"metaInfo": {"resCode": res_code}}
+            )
         if response.status_code == 403:
             raise APIError(f"GSPA auth error: {res_code} {meta.get('message', '')}")
         if response.status_code >= 400:
@@ -1644,28 +1670,9 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             _LOGGER.debug(f"{DOMAIN} - GSPA location stored-status failed")
             return None
 
-    def poll_location_update_status(
-        self, token: Token, vehicle: Vehicle
-    ) -> dict[str, Any] | None:
-        """Location poll: the app's long-poll wake endpoint.
-
-        GET /gspa/v1/location/vehicles/{carId}/update-status; the server
-        holds the connection until the car answers (observed 11-53 s,
-        sleeping car live-probed 2026-11-12), so the request timeout
-        mirrors the app's 140 s. ``time`` in the response is the CAR's
-        clock (observed +1 h on a DST-stuck car) and is returned raw;
-        do not convert. ``speed.value == 511`` is the no-GPS-fix
-        sentinel (0x1FF): the car answered without a fix and the
-        coordinates are last known. Location calls inside the
-        duplicate window (the ~60 s after another location read or
-        poll) answer 403-006 / 400-004 "Duplicated request"; those
-        return None. Auth failures still raise AuthenticationError.
-
-        Returns ``{"latitude", "longitude", "time_raw", "speed",
-        "gps_fix"}`` or None when the car or the endpoint does not
-        answer.
-        """
-        self._validate_ccs_token(token)
+    def update_vehicle_location(self, token: Token, vehicle: Vehicle) -> bool:
+        """Wake the vehicle for GPS only; the poll time is the untrusted car clock."""
+        started = dt.datetime.now(dt.UTC)
         try:
             data = self._gspa_get(
                 token,
@@ -1673,65 +1680,53 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
                 "location/vehicles/{carId}/update-status",
                 timeout=(5, 145),
             )
-        except AuthenticationError:
-            raise
-        except APIError as e:
-            # 403-006 / 400-004: duplicate window, see the docstring.
-            _LOGGER.debug(f"{DOMAIN} - location poll rejected: {e}")
-            return None
-        except requests.exceptions.RequestException as e:
-            _LOGGER.debug(f"{DOMAIN} - location poll failed: {e}")
-            return None
+        except DuplicateRequestError:
+            return False
+        except requests.exceptions.Timeout as err:
+            raise RequestTimeoutError("GSPA location request timed out") from err
+        except requests.exceptions.RequestException as err:
+            raise APIError("GSPA location request failed") from err
+
         if not isinstance(data, dict):
-            return None
+            return False
         coord = data.get("coord")
-        if not isinstance(coord, dict):
-            return None
         speed = data.get("speed")
-        if not isinstance(speed, dict):
-            speed = {}
-        speed_value = float_or_none(speed.get("value"))
+        if not isinstance(coord, dict) or not isinstance(speed, dict):
+            return False
         latitude = float_or_none(coord.get("lat"))
         longitude = float_or_none(coord.get("lon"))
-        if latitude is None or longitude is None:
-            return None
-        return {
-            "latitude": latitude,
-            "longitude": longitude,
-            "time_raw": data.get("time"),
-            "speed": speed_value,
-            "gps_fix": speed_value != 511,
-        }
+        speed_value = float_or_none(speed.get("value"))
+        # 511 (0x1FF) is the recorded no-fix sentinel.
+        if (
+            latitude is None
+            or not -90 <= latitude <= 90
+            or longitude is None
+            or not -180 <= longitude <= 180
+            or speed_value is None
+            or not math.isfinite(speed_value)
+            or not 0 <= speed_value < 511
+        ):
+            return False
+        if (
+            vehicle._location_poll_started_at is not None
+            and started < vehicle._location_poll_started_at
+        ):
+            return False
+        vehicle.location = (latitude, longitude, None)
+        vehicle._location_poll_started_at = started
+        vehicle.location_last_received_at = dt.datetime.now(dt.UTC)
+        return True
 
-    def poll_location_with_stored_time(
-        self, token: Token, vehicle: Vehicle
-    ) -> dict[str, Any] | None:
-        """Location poll plus the server-cached UTC freshness stamp.
-
-        Wakes the car with the ``update-status`` long-poll (see
-        :meth:`poll_location_update_status`), then carries the
-        server-cached UTC stamp from the cheap ``stored-status`` read.
-        Order matters: the stored read goes BEFORE the poll, because a
-        location call inside the ~60 s window after the poll answers
-        403-006 / 400-004 and this method would lose the stamp. The
-        poll's own ``time`` is the car's clock and is returned as
-        ``time_raw`` only; the parseable, UTC ``time`` field is the
-        pre-poll server stamp (the server cache catches up with the
-        fresh location on the next cheap read).
-
-        Returns the poll dict extended with ``time`` (naive-parsed UTC
-        server stamp, or None when the stored read failed).
-        """
-        baseline = self._get_location_stored_status(token, vehicle)
-        poll = self.poll_location_update_status(token, vehicle)
-        if not isinstance(poll, dict):
-            return None
-        stamp = None
-        if isinstance(baseline, dict):
-            stamp = _parse_gspa_svm_timestamp(baseline.get("time"))
-        result = dict(poll)
-        result["time"] = stamp
-        return result
+    @staticmethod
+    def _can_apply_cached_location(vehicle: Vehicle, stamp: dt.datetime) -> bool:
+        """After a live poll, reject cached fixes that cannot be newer."""
+        started = vehicle._location_poll_started_at
+        if started is None:
+            return True
+        if stamp.tzinfo is None or not started <= stamp <= dt.datetime.now(dt.UTC):
+            return False
+        previous = vehicle.location_last_updated_at
+        return previous is None or previous.tzinfo is None or stamp >= previous
 
     def _update_vehicle_gspa_location(self, token: Token, vehicle: Vehicle) -> None:
         """Populate vehicle.location from the GSPA location stored-status.
@@ -1761,7 +1756,8 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         if latitude is None or longitude is None or location_time is None:
             _LOGGER.debug(f"{DOMAIN} - GSPA location stored-status: no usable position")
             return
-        vehicle.location = (latitude, longitude, location_time)
+        if self._can_apply_cached_location(vehicle, location_time):
+            vehicle.location = (latitude, longitude, location_time)
 
     # ------------------------------------------------------------------
     # Force refresh
@@ -2750,12 +2746,13 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
                     second=int(get_child_value(timestamp, "Sec")),
                     tzinfo=self.data_timezone,
                 )
-            vehicle.location = (
-                get_child_value(state, "Location.GeoCoord.Latitude"),
-                get_child_value(state, "Location.GeoCoord.Longitude"),
-                location_last_updated_at,
-            )
-            vehicle._location_last_set_time = location_last_updated_at
+            if self._can_apply_cached_location(vehicle, location_last_updated_at):
+                vehicle.location = (
+                    get_child_value(state, "Location.GeoCoord.Latitude"),
+                    get_child_value(state, "Location.GeoCoord.Longitude"),
+                    location_last_updated_at,
+                )
+                vehicle._location_last_set_time = location_last_updated_at
 
         # R1 field gaps: drive_mode, oil_level_warning_is_on,
         # battery_auxiliary_fail_warning_is_on (mirror ApiImplType1).

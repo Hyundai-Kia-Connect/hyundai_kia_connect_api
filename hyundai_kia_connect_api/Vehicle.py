@@ -100,6 +100,8 @@ class VehicleSupports:
     ota_progress: bool | None = None
     # vehicle.ota.scheduleupdate protocol
     schedule_update: bool | None = None
+    # VehicleManager.update_vehicle_location (active GPS poll).
+    location_refresh: bool | None = None
     # VehicleManager.update_sw_update_info (the owner-portal catalog
     # read). True where the region impl carries a portal brand code.
     sw_update_info: bool | None = None
@@ -325,6 +327,9 @@ class Vehicle:
     _location_latitude: float | None = None
     _location_longitude: float | None = None
     _location_last_set_time: datetime.datetime | None = None
+    # Receipt of the last successful active GPS poll, not the car clock.
+    location_last_received_at: datetime.datetime | None = None
+    _location_poll_started_at: datetime.datetime | None = None
     # True after an attempt to fetch the (still unknown) location. In-memory
     # like the coordinates themselves: a restart/reload starts a fresh
     # attempt. Bounds the unknown-location fetch to one try per session so a

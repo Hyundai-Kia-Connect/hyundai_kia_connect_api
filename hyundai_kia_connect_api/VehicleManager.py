@@ -203,6 +203,24 @@ class VehicleManager:
         else:
             _LOGGER.debug(f"{DOMAIN} - Vehicle Disabled, skipping.")
 
+    def update_vehicle_location(self, vehicle_id: str) -> bool:
+        """Actively request a GPS fix without refreshing the rest of the vehicle."""
+        vehicle = self.get_vehicle(vehicle_id)
+        if not vehicle.enabled:
+            return False
+        raise_if_capabilities_say_no(vehicle, "location_refresh", "location refresh")
+        token = self._require_token()
+        updated = self.api.update_vehicle_location(token, vehicle)
+        if updated and self.geocode_api_enable:
+            self.api.update_geocoded_location(
+                token=token,
+                vehicle=vehicle,
+                use_email=self.geocode_api_use_email,
+                provider=self.geocode_provider,
+                API_KEY=self.geocode_api_key,
+            )
+        return updated
+
     def get_svm_details(self, vehicle_id: str) -> SVMDetails:
         """Return the latest cached SVM composite image and metadata.
 
