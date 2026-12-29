@@ -10,10 +10,20 @@ values; the wire shape is unchanged.
 import datetime as dt
 from unittest.mock import MagicMock, patch
 
+import pytest
+import requests
+
+from hyundai_kia_connect_api.exceptions import (
+    APIError,
+    AuthenticationError,
+    RateLimitingError,
+    RequestTimeoutError,
+)
 from hyundai_kia_connect_api.GspaApiEU import GspaApiEU
 from hyundai_kia_connect_api.HyundaiCciApiEU import HyundaiCciApiEU
 from hyundai_kia_connect_api.Token import Token
 from hyundai_kia_connect_api.Vehicle import Vehicle
+from hyundai_kia_connect_api.VehicleManager import VehicleManager
 
 POLL_BODY = {
     "data": {
@@ -58,117 +68,12 @@ def _api() -> GspaApiEU:
     return HyundaiCciApiEU(9, 2, "en")
 
 
-def test_poll_parses_response_and_flags_missing_gps_fix():
-    api = _api()
-    resp = MagicMock(status_code=200)
-    resp.json.return_value = POLL_BODY
-    with patch(
-        "hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp
-    ) as mock_get:
-        result = api.poll_location_update_status(_token(), _vehicle())
-
-    assert result == {
-        "latitude": 52.52,
-        "longitude": 13.405,
-        "time_raw": "20261112225947",
-        "speed": 511.0,
-        "gps_fix": False,
-    }
-    args = mock_get.call_args
-    assert args.kwargs["timeout"] == (5, 145)
-    assert args[0][0].endswith("/gspa/v1/location/vehicles/test123/update-status")
-
-
-def test_poll_reports_gps_fix_when_speed_is_valid():
-    api = _api()
-    resp = MagicMock(status_code=200)
-    resp.json.return_value = POLL_BODY_WITH_FIX
-    with patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp):
-        result = api.poll_location_update_status(_token(), _vehicle())
-
-    assert result is not None
-    assert result["speed"] == 0.0
-    assert result["gps_fix"] is True
-
-
-def test_poll_returns_none_on_duplicate_window_rejection():
-    """403-006 invalid request id (read/poll inside the duplicate
-    window) returns None instead of raising. Live capture: probe
-    gspa_location_probe_sleep.json."""
-    api = _api()
-    resp = MagicMock(status_code=403)
-    resp.json.return_value = {
-        "data": {},
-        "metaInfo": {
-            "retCode": "F",
-            "resCode": "403-006",
-            "message": "Invalid request id",
-        },
-    }
-    with patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp):
-        assert api.poll_location_update_status(_token(), _vehicle()) is None
-
-
-def test_poll_returns_none_on_duplicated_request():
-    """400-004 Duplicated request (second poll inside the window);
-    live capture, probe gspa_location_probe4_force.json."""
-    api = _api()
-    resp = MagicMock(status_code=400)
-    resp.json.return_value = {
-        "data": {},
-        "metaInfo": {
-            "retCode": "F",
-            "resCode": "400-004",
-            "message": "Duplicated request",
-            "detail": "<SENTINEL_VIN> /vhc/loc is duplicated request",
-        },
-    }
-    with patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp):
-        assert api.poll_location_update_status(_token(), _vehicle()) is None
-
-
-def test_poll_returns_none_without_coordinates():
-    api = _api()
-    resp = MagicMock(status_code=200)
-    resp.json.return_value = {"data": {"head": 270}, "metaInfo": {"retCode": "S"}}
-    with patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp):
-        assert api.poll_location_update_status(_token(), _vehicle()) is None
-
-
-def test_combo_stored_time_precedes_poll_and_merges():
-    """The stored read goes before the poll (a location call inside the
-    ~60 s post-poll window is rejected) and the UTC stamp rides on the
-    poll payload. Calls: stored (baseline), poll (wake)."""
-    api = _api()
-    baseline = {
-        "data": {
-            "coord": {"lat": 52.51, "lon": 13.40, "type": 0, "alt": 0.0},
-            "head": 270,
-            "speed": {"value": 0, "unit": 0},
-            "time": "20261112210001.384",
-        },
-        "metaInfo": {"retCode": "S", "resCode": "200-000"},
-    }
-    with patch(
-        "hyundai_kia_connect_api.GspaApiEU.requests.get",
-        side_effect=[
-            _resp(200, baseline),
-            _resp(200, POLL_BODY),
-        ],
-    ) as mock_get:
-        result = api.poll_location_with_stored_time(_token(), _vehicle())
-
-    urls = [call_[0][0] for call_ in mock_get.call_args_list]
-    assert urls[0].endswith("/stored-status")
-    assert urls[1].endswith("/update-status")
-    assert result == {
-        "latitude": 52.52,
-        "longitude": 13.405,
-        "time_raw": "20261112225947",
-        "speed": 511.0,
-        "gps_fix": False,
-        "time": dt.datetime(2026, 11, 12, 21, 0, 1, 384000, tzinfo=dt.UTC),
-    }
+def _manager() -> VehicleManager:
+    manager = VehicleManager(9, 2, "user", "password", "1234", token=_token())
+    vehicle = _vehicle()
+    vehicle.location = (51.0, 12.0, dt.datetime(2026, 11, 12, 21, tzinfo=dt.UTC))
+    manager.vehicles[vehicle.id] = vehicle
+    return manager
 
 
 def _resp(status_code: int, body: dict) -> MagicMock:
@@ -177,38 +82,209 @@ def _resp(status_code: int, body: dict) -> MagicMock:
     return resp
 
 
-def test_combo_returns_none_when_poll_fails():
-    api = _api()
-    baseline = {"data": {}, "metaInfo": {"retCode": "S"}}
+def test_manager_refresh_location_updates_vehicle_without_inventing_fix_time():
+    manager = _manager()
+    vehicle = manager.get_vehicle("test123")
+    before = dt.datetime.now(dt.UTC)
     with patch(
         "hyundai_kia_connect_api.GspaApiEU.requests.get",
-        side_effect=[
-            _resp(200, baseline),
-            _resp(
-                400,
-                {
-                    "data": {},
-                    "metaInfo": {
-                        "retCode": "F",
-                        "resCode": "400-004",
-                        "message": "Duplicated request",
-                    },
-                },
+        return_value=_resp(200, POLL_BODY_WITH_FIX),
+    ) as request:
+        assert manager.update_vehicle_location(vehicle.id) is True
+    assert (vehicle.location_latitude, vehicle.location_longitude) == (52.52, 13.405)
+    assert vehicle.location_last_updated_at is None
+    assert before <= vehicle.location_last_received_at <= dt.datetime.now(dt.UTC)
+    assert vehicle.last_scanned_at is None
+    request.assert_called_once()
+    assert request.call_args.kwargs["timeout"] == (5, 145)
+    assert request.call_args.args[0].endswith(
+        "/gspa/v1/location/vehicles/test123/update-status"
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        POLL_BODY,
+        {
+            "data": {"coord": {"lat": 52.52, "lon": 13.405}},
+            "metaInfo": {"retCode": "S"},
+        },
+        {
+            "data": {"coord": {"lat": "NaN", "lon": 13.405}, "speed": {"value": 0}},
+            "metaInfo": {"retCode": "S"},
+        },
+        {
+            "data": {"coord": {"lat": 91, "lon": 13.405}, "speed": {"value": 0}},
+            "metaInfo": {"retCode": "S"},
+        },
+    ],
+)
+def test_unusable_fix_keeps_last_position_and_timestamps(body):
+    manager = _manager()
+    vehicle = manager.get_vehicle("test123")
+    previous = vehicle.location_last_updated_at
+    with patch(
+        "hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=_resp(200, body)
+    ):
+        assert manager.update_vehicle_location(vehicle.id) is False
+    assert (vehicle.location_latitude, vehicle.location_longitude) == (51.0, 12.0)
+    assert vehicle.location_last_updated_at == previous
+    assert vehicle.location_last_received_at is None
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "message"),
+    [
+        (403, "403-006", "Invalid request id"),
+        (400, "400-004", "Duplicated request"),
+    ],
+)
+def test_duplicate_is_not_retried(status, code, message):
+    manager = _manager()
+    with patch(
+        "hyundai_kia_connect_api.GspaApiEU.requests.get",
+        return_value=_resp(
+            status,
+            {
+                "data": {},
+                "metaInfo": {"retCode": "F", "resCode": code, "message": message},
+            },
+        ),
+    ) as request:
+        assert manager.update_vehicle_location("test123") is False
+    request.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [
+        (401, AuthenticationError),
+        (429, RateLimitingError),
+        (403, AuthenticationError),
+        (500, APIError),
+    ],
+)
+def test_errors_are_not_reported_as_no_fix(status, error):
+    manager = _manager()
+    with (
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            return_value=_resp(
+                status, {"metaInfo": {"retCode": "F", "resCode": "unknown"}}
             ),
-        ],
+        ),
+        pytest.raises(error),
     ):
-        assert api.poll_location_with_stored_time(_token(), _vehicle()) is None
+        manager.update_vehicle_location("test123")
 
 
-def test_poll_returns_none_on_client_timeout():
-    """A car that never answers hangs the request until the read
-    timeout fires; the poll reports None instead of raising."""
-    import requests as requests_module
+def test_timeout_is_not_retried():
+    manager = _manager()
+    with (
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            side_effect=requests.exceptions.ReadTimeout("timed out"),
+        ) as request,
+        pytest.raises(RequestTimeoutError),
+    ):
+        manager.update_vehicle_location("test123")
+    request.assert_called_once()
 
-    api = _api()
+
+def test_disabled_vehicle_does_not_send_location_request():
+    manager = _manager()
+    manager.get_vehicle("test123").enabled = False
+    with patch("hyundai_kia_connect_api.GspaApiEU.requests.get") as request:
+        assert manager.update_vehicle_location("test123") is False
+    request.assert_not_called()
+
+
+def test_cached_location_cannot_overwrite_fresh_poll():
+    manager = _manager()
+    vehicle = manager.get_vehicle("test123")
+    api = manager.api
+    assert isinstance(api, GspaApiEU)
     with patch(
         "hyundai_kia_connect_api.GspaApiEU.requests.get",
-        side_effect=requests_module.exceptions.ReadTimeout("timed out"),
+        return_value=_resp(200, POLL_BODY_WITH_FIX),
     ):
-        assert api.poll_location_update_status(_token(), _vehicle()) is None
-        assert api.poll_location_with_stored_time(_token(), _vehicle()) is None
+        assert manager.update_vehicle_location(vehicle.id)
+    receipt = vehicle.location_last_received_at
+    old = {"coord": {"lat": 51.0, "lon": 12.0}, "time": "20261112210001.384"}
+    with patch.object(api, "_get_location_stored_status", return_value=old):
+        api._update_vehicle_gspa_location(_token(), vehicle)
+    assert (vehicle.location_latitude, vehicle.location_longitude) == (52.52, 13.405)
+    assert vehicle.location_last_updated_at is None
+    assert vehicle.location_last_received_at == receipt
+
+    # Later the cache supplies a verifiable time (ISO is also supported).
+    fresh_time = dt.datetime.now(dt.UTC)
+    fresh = {
+        "coord": {"lat": 52.52, "lon": 13.405},
+        "time": fresh_time.isoformat(),
+    }
+    with patch.object(api, "_get_location_stored_status", return_value=fresh):
+        api._update_vehicle_gspa_location(_token(), vehicle)
+    assert vehicle.location_last_updated_at == fresh_time
+    assert vehicle.location_last_received_at == receipt
+
+
+def test_manager_only_geocodes_a_successful_poll():
+    manager = _manager()
+    manager.geocode_api_enable = True
+    with (
+        patch.object(
+            manager.api, "update_vehicle_location", create=True, return_value=False
+        ),
+        patch.object(manager.api, "update_geocoded_location") as geocode,
+    ):
+        assert manager.update_vehicle_location("test123") is False
+        geocode.assert_not_called()
+    with (
+        patch.object(
+            manager.api, "update_vehicle_location", create=True, return_value=True
+        ),
+        patch.object(manager.api, "update_geocoded_location") as geocode,
+    ):
+        assert manager.update_vehicle_location("test123") is True
+        geocode.assert_called_once()
+
+
+def test_embedded_old_location_cannot_overwrite_fresh_poll():
+    manager = _manager()
+    vehicle = manager.get_vehicle("test123")
+    api = manager.api
+    assert isinstance(api, GspaApiEU)
+    with patch(
+        "hyundai_kia_connect_api.GspaApiEU.requests.get",
+        return_value=_resp(200, POLL_BODY_WITH_FIX),
+    ):
+        assert manager.update_vehicle_location(vehicle.id)
+    api._update_vehicle_properties_ccs2(
+        vehicle,
+        {
+            "Location": {
+                "GeoCoord": {"Latitude": 51.0, "Longitude": 12.0},
+                "TimeStamp": {
+                    "Year": 2026,
+                    "Mon": 11,
+                    "Day": 12,
+                    "Hour": 21,
+                    "Min": 0,
+                    "Sec": 0,
+                },
+            }
+        },
+    )
+    assert (vehicle.location_latitude, vehicle.location_longitude) == (52.52, 13.405)
+    assert vehicle.location_last_updated_at is None
+
+
+def test_unsupported_region_does_not_send_request():
+    from hyundai_kia_connect_api.ApiImpl import ApiImpl
+
+    manager = _manager()
+    manager.api = ApiImpl()
+    with pytest.raises(NotImplementedError):
+        manager.update_vehicle_location("test123")
