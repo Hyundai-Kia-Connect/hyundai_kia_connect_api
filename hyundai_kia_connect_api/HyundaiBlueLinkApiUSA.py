@@ -50,6 +50,7 @@ from .svm import (
 )
 from .Token import Token
 from .utils import (
+    distance_with_unit,
     float_or_none,
     get_child_value,
     get_float,
@@ -576,33 +577,29 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
         vehicle.last_updated_at = parse_datetime(
             get_child_value(state, "vehicleStatus.dateTime"), self.data_timezone
         )
-        vehicle.total_driving_range = (
+        vehicle.total_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state,
-                    "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
-                )
-            ],
+            get_child_value(
+                state,
+                "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
+            ),
         )
         if get_child_value(
             state,
             "vehicleStatus.dte.value",
         ):
-            vehicle.fuel_driving_range = (
+            vehicle.fuel_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "vehicleStatus.dte.value",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "vehicleStatus.dte.unit",
-                    )
-                ],
+                get_child_value(
+                    state,
+                    "vehicleStatus.dte.unit",
+                ),
             )
         odometer_values = (
             float_or_none(get_child_value(state, "vehicleDetails.odometer")),
@@ -781,17 +778,15 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - SOC Levels couldn't be found. May not be an EV.")
 
-        vehicle.ev_driving_range = (
+        vehicle.ev_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.evModeRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state,
-                    "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
-                )
-            ],
+            get_child_value(
+                state,
+                "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
+            ),
         )
         vehicle.ev_estimated_current_charge_duration = (
             get_child_value(state, "vehicleStatus.evStatus.remainTime2.atc.value"),
@@ -839,17 +834,15 @@ class HyundaiBlueLinkApiUSA(ApiImpl):
             state,
             "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
         ):
-            vehicle.fuel_driving_range = (
+            vehicle.fuel_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit",
-                    )
-                ],
+                get_child_value(
+                    state,
+                    "vehicleStatus.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit",
+                ),
             )
         vehicle.fuel_level_is_low = get_child_value(state, "vehicleStatus.lowFuelLight")
 
