@@ -863,10 +863,23 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         )
         try:
             response = requests.get(url, headers=headers, timeout=(5, 30))
-            return bool(response.status_code == 200)
-        except Exception:
-            _LOGGER.debug(f"{DOMAIN} - CCS token freshness check failed")
+        except requests.RequestException as error:
+            raise ServiceTemporaryUnavailable(
+                "CCI token validation request failed"
+            ) from error
+        status = response.status_code
+        if status == 200:
+            return True
+        if status == 401:
             return False
+        self._raise_for_server_error(response, "CCI token validation")
+        if status == 429:
+            limited = RateLimitingError("CCI token validation rate limited (HTTP 429)")
+            retry_after = response.headers.get("Retry-After")
+            if isinstance(retry_after, str) and retry_after.isdecimal():
+                limited.retry_after = int(retry_after)
+            raise limited
+        raise APIError(f"CCI token validation failed: HTTP {status}")
 
     # ------------------------------------------------------------------
     # GSPA X-Stamp computation
