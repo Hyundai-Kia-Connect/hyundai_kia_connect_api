@@ -36,7 +36,6 @@ from .const import (
     BRAND_HYUNDAI,
     BRAND_KIA,
     BRANDS,
-    DISTANCE_UNITS,
     DOMAIN,
     ENGINE_TYPES,
     ORDER_STATUS,
@@ -69,6 +68,7 @@ from .svm import (
 from .Token import Token
 from .utils import (
     detect_timezone_for_date,
+    distance_with_unit,
     float_or_none,
     get_child_value,
     get_hex_temp_into_index,
@@ -1047,17 +1047,15 @@ class KiaUvoApiCA(ApiImpl):
                         tempIndex
                     ]
 
-        vehicle.total_driving_range = (
+        vehicle.total_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state,
-                    "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
-                )
-            ],
+            get_child_value(
+                state,
+                "status.evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
+            ),
         )
 
         vehicle.car_battery_percentage = normalize_battery_soc(
@@ -1201,17 +1199,15 @@ class KiaUvoApiCA(ApiImpl):
             vehicle.ev_battery_is_plugged_in = get_child_value(
                 state, "status.evStatus.batteryPlugin"
             )
-            vehicle.ev_driving_range = (
+            vehicle.ev_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.value",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
-                    )
-                ],
+                get_child_value(
+                    state,
+                    "status.evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
+                ),
             )
             vehicle.ev_estimated_current_charge_duration = (
                 get_child_value(state, "status.evStatus.remainTime2.atc.value"),
@@ -1236,24 +1232,22 @@ class KiaUvoApiCA(ApiImpl):
                 get_child_value(state, "status.evStatus.remainTime2.etc3.value"),
                 "m",
             )
-        vehicle.fuel_driving_range = (
+        vehicle.fuel_driving_range = distance_with_unit(
             get_child_value(
                 state,
                 "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.value",
             ),
-            DISTANCE_UNITS[
-                get_child_value(
-                    state, "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit"
-                )
-            ],
+            get_child_value(
+                state, "status.evStatus.drvDistance.0.rangeByFuel.gasModeRange.unit"
+            ),
         )
         if vehicle.fuel_driving_range is None:
-            vehicle.fuel_driving_range = (
+            vehicle.fuel_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "status.dte.value",
                 ),
-                DISTANCE_UNITS[get_child_value(state, "status.dte.unit")],
+                get_child_value(state, "status.dte.unit"),
             )
 
         vehicle.fuel_level_is_low = get_child_value(state, "status.lowFuelLight")
@@ -1266,17 +1260,17 @@ class KiaUvoApiCA(ApiImpl):
     def _update_vehicle_properties_service(
         self, vehicle: Vehicle, state: dict[str, Any]
     ) -> None:
-        vehicle.odometer = (
+        vehicle.odometer = distance_with_unit(
             get_child_value(state, "currentOdometer"),
-            DISTANCE_UNITS[get_child_value(state, "currentOdometerUnit")],
+            get_child_value(state, "currentOdometerUnit"),
         )
-        vehicle.next_service_distance = (
+        vehicle.next_service_distance = distance_with_unit(
             get_child_value(state, "imatServiceOdometer"),
-            DISTANCE_UNITS[get_child_value(state, "imatServiceOdometerUnit")],
+            get_child_value(state, "imatServiceOdometerUnit"),
         )
-        vehicle.last_service_distance = (
+        vehicle.last_service_distance = distance_with_unit(
             get_child_value(state, "msopServiceOdometer"),
-            DISTANCE_UNITS[get_child_value(state, "msopServiceOdometerUnit")],
+            get_child_value(state, "msopServiceOdometerUnit"),
         )
 
         if vehicle.data is None:
