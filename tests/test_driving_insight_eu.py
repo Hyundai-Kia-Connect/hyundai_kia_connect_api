@@ -10,7 +10,12 @@ import requests
 
 from hyundai_kia_connect_api.const import PressureUnit
 from hyundai_kia_connect_api.Token import Token
-from hyundai_kia_connect_api.Vehicle import DayTripInfo, TripInfo, Vehicle
+from hyundai_kia_connect_api.Vehicle import (
+    DailyDrivingStats,
+    DayTripInfo,
+    TripInfo,
+    Vehicle,
+)
 
 
 def _api():
@@ -324,14 +329,17 @@ def test_ev_stats_rows_scale_once():
         MagicMock(side_effect=_answered(_ev_stats_body())),
     ):
         api._update_di_ev_stats(token, vehicle)
-    assert vehicle.total_power_consumed == 413480
+    assert vehicle.energy_consumed_30d == 413480
+    assert vehicle.energy_regenerated_30d == 68610
+    assert vehicle.total_power_consumed is None
+    assert vehicle.total_power_regenerated is None
     row = vehicle.daily_stats[0]
     assert row.total_consumed == 2550  # 2.55 kWh = 2550 Wh, scaled once
     assert row.regenerated_energy == 420
     assert row.distance == 13.0  # 2.55 kWh x 5.1 km/kWh
 
 
-def test_ev_stats_row_date_shapes():
+def test_ev_stats_row_date_shapes(caplog):
     api = _api()
     vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
     token = _token()
@@ -358,3 +366,188 @@ def test_ev_stats_row_date_shapes():
     ):
         api._update_di_ev_stats(token, vehicle)
     assert [r.date.strftime("%Y%m%d") for r in vehicle.daily_stats] == ["20261123"]
+    assert "DI ev-stats skipped" in caplog.text
+    assert "invalid date" in caplog.text
+
+
+def test_di_totals_never_override_existing_lifetime_values():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    vehicle.total_power_consumed = 1000000
+    vehicle.total_power_regenerated = 250000
+    with patch.object(api, "_di_request", return_value=_ev_stats_body()["data"]):
+        api._update_di_ev_stats(_token(), vehicle)
+    assert vehicle.total_power_consumed == 1000000
+    assert vehicle.total_power_regenerated == 250000
+    assert vehicle.energy_consumed_30d == 413480
+    assert vehicle.energy_regenerated_30d == 68610
+
+
+def test_ev_stats_merges_current_gspa_rows_without_losing_splits_or_days():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    shared_date = dt.datetime(2026, 11, 23, tzinfo=api.data_timezone)
+    other_date = dt.datetime(2026, 11, 22, tzinfo=api.data_timezone)
+    current_gspa = [
+        DailyDrivingStats(
+            date=shared_date,
+            total_consumed=2600,
+            engine_consumption=1700,
+            climate_consumption=0,
+            onboard_electronics_consumption=400,
+            battery_care_consumption=500,
+            distance=9.0,
+            distance_unit="mi",
+        ),
+        DailyDrivingStats(date=other_date, total_consumed=1200),
+    ]
+    vehicle.daily_stats = current_gspa
+    data = _ev_stats_body()["data"]
+    data["evDrivingInfoList"].append(
+        {
+            "date": "20261121",
+            "powerConsumption": 1.5,
+            "avrMileage": 5.0,
+            "regenPower": 0.1,
+        }
+    )
+    with patch.object(api, "_di_request", return_value=data):
+        api._update_di_ev_stats(_token(), vehicle, gspa_daily_stats=current_gspa)
+    assert len(vehicle.daily_stats) == 3
+    shared = vehicle.daily_stats[0]
+    assert shared.date == shared_date
+    assert shared.total_consumed == 2600
+    assert shared.engine_consumption == 1700
+    assert shared.climate_consumption == 0
+    assert shared.onboard_electronics_consumption == 400
+    assert shared.battery_care_consumption == 500
+    assert shared.regenerated_energy is None
+    assert (shared.distance, shared.distance_unit) == (9.0, "mi")
+    assert vehicle.daily_stats[1].date == other_date
+    assert vehicle.daily_stats[2].total_consumed == 1500
+
+
+def test_di_refresh_preserves_cached_gspa_row_and_prunes_old_dates():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    vehicle.daily_stats = [
+        DailyDrivingStats(
+            date=dt.datetime(2026, 11, 23, tzinfo=api.data_timezone),
+            total_consumed=1000,
+            engine_consumption=800,
+        ),
+        DailyDrivingStats(
+            date=dt.datetime(2026, 10, 1, tzinfo=api.data_timezone), total_consumed=2000
+        ),
+    ]
+    with patch.object(api, "_di_request", return_value=_ev_stats_body()["data"]):
+        api._update_di_ev_stats(_token(), vehicle)
+    assert len(vehicle.daily_stats) == 1
+    assert vehicle.daily_stats[0].total_consumed == 1000
+    assert vehicle.daily_stats[0].engine_consumption == 800
+    assert vehicle.daily_stats[0].regenerated_energy is None
+
+
+def test_ev_stats_rounds_wh_and_rejects_nonfinite_fields():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    body = _ev_stats_body()["data"]
+    body["evStatistics"]["totalPowerConsumption"] = "NaN"
+    body["evDrivingInfoList"] = [
+        {
+            "date": "20261123",
+            "powerConsumption": "NaN",
+            "avrMileage": 5.1,
+            "regenPower": "inf",
+        },
+        {
+            "date": "20261122",
+            "powerConsumption": 2.01,
+            "avrMileage": 5.1,
+            "regenPower": 2.03,
+        },
+    ]
+    with patch.object(api, "_di_request", return_value=body):
+        api._update_di_ev_stats(_token(), vehicle)
+    assert vehicle.energy_consumed_30d is None
+    assert vehicle.energy_regenerated_30d == 68610
+    assert vehicle.daily_stats[0].total_consumed is None
+    assert vehicle.daily_stats[0].regenerated_energy is None
+    assert vehicle.daily_stats[0].distance is None
+    assert vehicle.daily_stats[1].total_consumed == 2010
+    assert vehicle.daily_stats[1].regenerated_energy == 2030
+    assert vehicle.daily_stats[1].distance == 10.3
+
+
+def test_hyundai_cached_extras_pass_current_gspa_rows_to_di():
+    from hyundai_kia_connect_api import HyundaiCciApiEU
+    from hyundai_kia_connect_api.const import ENGINE_TYPES
+
+    api = HyundaiCciApiEU(9, 2, "en")
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    vehicle.engine_type = ENGINE_TYPES.EV
+    vehicle.odometer = (123.0, "km")
+    history = {
+        "drivingInfo": [
+            {"drivingPeriod": 0, "totalPwrCsp": 2600, "calculativeOdo": 12}
+        ],
+        "drivingInfoDetail": [
+            {
+                "drivingDate": "20261123",
+                "totalPwrCsp": 2600,
+                "motorPwrCsp": 2100,
+                "climatePwrCsp": 0,
+                "calculativeOdo": 12,
+            }
+        ],
+    }
+    with (
+        patch.object(
+            api,
+            "_get_driving_info",
+            return_value={"drivingInfo": {"totalPwrCsp": 800000}},
+        ),
+        patch.object(api, "_get_driving_history", return_value=history),
+        patch.object(api, "get_software_version", return_value=None),
+        patch.object(api, "get_ota_updates", return_value=None),
+        patch.object(api, "_get_valet_status", return_value=None),
+        patch.object(api, "get_breakdowns", return_value=None),
+        patch.object(api, "_di_request", return_value=_ev_stats_body()["data"]),
+    ):
+        api._update_vehicle_extras(_token(), vehicle)
+    assert vehicle.total_power_consumed == 800000
+    assert vehicle.energy_consumed_30d == 413480
+    assert len(vehicle.daily_stats) == 1
+    assert vehicle.daily_stats[0].total_consumed == 2600
+    assert vehicle.daily_stats[0].engine_consumption == 2100
+    assert vehicle.daily_stats[0].climate_consumption == 0
+    assert vehicle.daily_stats[0].regenerated_energy is None
+
+
+def test_di_only_rows_refresh_without_stale_totals():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    vehicle.daily_stats = [
+        DailyDrivingStats(
+            date=dt.datetime(2026, 11, 23, tzinfo=api.data_timezone),
+            total_consumed=1000,
+        )
+    ]
+    with patch.object(api, "_di_request", return_value=_ev_stats_body()["data"]):
+        api._update_di_ev_stats(_token(), vehicle)
+    assert vehicle.daily_stats[0].total_consumed == 2550
+
+
+def test_di_ev_stats_unexpected_failure_warns_without_payload(caplog):
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    with (
+        patch.object(api, "_apply_di_tire_bound"),
+        patch.object(api, "_update_di_trips"),
+        patch.object(
+            api, "_update_di_ev_stats", side_effect=RuntimeError("private response")
+        ),
+    ):
+        api._update_di_data(_token(), vehicle)
+    assert "DI ev-stats update failed (RuntimeError)" in caplog.text
+    assert "private response" not in caplog.text
