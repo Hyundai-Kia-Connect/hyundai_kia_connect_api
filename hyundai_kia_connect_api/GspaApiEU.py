@@ -114,7 +114,7 @@ from .utils import (
     refine_dte_distance,
     rounded_climate_temperature,
 )
-from .Vehicle import Vehicle
+from .Vehicle import DailyDrivingStats, Vehicle
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1726,7 +1726,12 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         )
         self._apply_stored_status(token, vehicle, data)
 
-    def _update_vehicle_gspa_data(self, token: Token, vehicle: Vehicle) -> None:
+    def _update_vehicle_gspa_data(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        gspa_daily_stats: list[DailyDrivingStats] | None = None,
+    ) -> None:
         """Populate Vehicle GSPA query fields from server-side cached data.
 
         These are GET endpoints that read cached data from the GSPA server.
@@ -1766,7 +1771,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
                 vehicle._valet_failed = True
                 _LOGGER.debug(f"{DOMAIN} - GSPA valet_status update failed")
 
-        self._update_di_data(token, vehicle)
+        self._update_di_data(token, vehicle, gspa_daily_stats)
 
     # ------------------------------------------------------------------
     # CCS2 property parser (shared by Hyundai and Kia CCI)

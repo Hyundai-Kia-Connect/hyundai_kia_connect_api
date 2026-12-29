@@ -354,6 +354,9 @@ class Vehicle:
     # expressed in watt-hours (Wh)
     total_power_consumed: float | None = None  # Europe feature only
     total_power_regenerated: float | None = None  # Europe feature only
+    # Rolling 30-day energy totals (Wh), not the all-time counters above.
+    energy_consumed_30d: float | None = None
+    energy_regenerated_30d: float | None = None
     # energy consumed in the last ~30 days
     # expressed in watt-hours (Wh)
     power_consumption_30d: float | None = None  # Europe feature only
