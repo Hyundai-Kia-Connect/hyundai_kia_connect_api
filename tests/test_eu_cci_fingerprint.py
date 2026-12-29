@@ -285,18 +285,15 @@ def test_region1_refresh_fp_primary_signed_over_body(_mock_ccs, mock_post):
 
 @patch("hyundai_kia_connect_api.KiaUvoApiEU.requests.post")
 @patch.object(KiaUvoApiEU, "_exchange_ccs_token", return_value=("Bearer ccs", None))
-def test_region1_refresh_falls_back_to_legacy(_mock_ccs, mock_post):
-    mock_post.side_effect = [
-        _resp(400, GATE_BODY),
-        _resp(200, _refresh_response_json()),
-    ]
-    api = _eu_api(brand=2)
-    token = _refresh_token()
-    api._refresh_cci_token(token)  # type: ignore[arg-type]
-    assert mock_post.call_count == 2
-    legacy_call = mock_post.call_args_list[1]
-    assert legacy_call.args[0].endswith("/domain/api/v2/auth/token-refresh")
-    assert "idToken" in legacy_call.kwargs["json"]
+def test_region1_refresh_security_rejection_stops(_mock_ccs, mock_post):
+    from hyundai_kia_connect_api.exceptions import PolicyRestrictionError
+
+    response = _resp(400, GATE_BODY)
+    response.json.return_value = json.loads(GATE_BODY)
+    mock_post.return_value = response
+    with pytest.raises(PolicyRestrictionError, match="9035"):
+        _eu_api(brand=2)._refresh_cci_token(_refresh_token())
+    assert mock_post.call_count == 1
 
 
 # ── signed CCS token-exchange ───────────────────────────────────
