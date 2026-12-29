@@ -43,10 +43,10 @@ from .const import (
     VEHICLE_LOCK_ACTION,
 )
 from .exceptions import (
-    AccountRestrictedError,
     APIError,
     AuthenticationError,
     AuthenticationOTPRequired,
+    PolicyRestrictionError,
     RateLimitingError,
 )
 from .GenesisCciApiEU import GenesisCciApiEU
@@ -255,7 +255,7 @@ class VehicleManager:
                 refreshed = self._check_and_refresh_token()
             except Exception as error:
                 delay = 60.0
-                if isinstance(error, AccountRestrictedError):
+                if isinstance(error, PolicyRestrictionError):
                     delay = float("inf")
                 elif isinstance(error, RateLimitingError):
                     delay = max(

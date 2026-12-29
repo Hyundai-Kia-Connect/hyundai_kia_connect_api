@@ -9,8 +9,12 @@ The host class provides CCI_API_URL, CCI_DOMAIN_API_URL, CCI_PACKAGE_ID,
 the _cci_client_* identity attributes, LANGUAGE, brand and data_timezone.
 """
 
+import base64
 import datetime as dt
+import json
 import logging
+import math
+from collections.abc import Callable
 from typing import Any
 
 import requests
@@ -29,10 +33,15 @@ from .const import (
     USER_AGENT_OK_HTTP,
 )
 from .exceptions import (
+    APIError,
     AuthenticationCciTokenExchangeError,
     AuthenticationCcsTokenExchangeError,
+    AuthenticationTokenExpiredError,
+    PolicyRestrictionError,
+    RateLimitingError,
     ServiceTemporaryUnavailable,
 )
+from .Token import Token
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +70,74 @@ class CciAuthMixin:
             raise ServiceTemporaryUnavailable(
                 f"{step} failed: HTTP {resp.status_code} — {resp.text[:200]}"
             )
+
+    def _refresh_cci_session(
+        self,
+        token: Token,
+        refresh: Callable[[Token], Token],
+        login: Callable[[str, str, str | None], Token],
+    ) -> Token:
+        """Use the normal login flow only when there is no renewable session."""
+        reason = "missing CCI session"
+        if token.cci_access_token or token.non_ccs_token:
+            if self._cci_refresh_token_expired(token):
+                reason = "refresh token expiry"
+            else:
+                try:
+                    return refresh(token)
+                except AuthenticationTokenExpiredError as error:
+                    reason = str(error)
+                except requests.RequestException as error:
+                    raise ServiceTemporaryUnavailable(
+                        "CCI refresh request failed"
+                    ) from error
+        result = login(token.username, token.password, token.pin)
+        _LOGGER.info("%s - CCI session recovered (%s)", DOMAIN, reason)
+        return result
+
+    @staticmethod
+    def _cci_refresh_token_expired(token: Token) -> bool:
+        # Unverified expiry is only a scheduling hint, never an auth decision.
+        try:
+            payload = (token.non_ccs_refresh_token or "").split(".")[1]
+            claims = json.loads(
+                base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4))
+            )
+            exp = claims.get("exp")
+            return (
+                isinstance(exp, (int, float))
+                and not isinstance(exp, bool)
+                and math.isfinite(exp)
+                and exp > 0
+                and exp <= dt.datetime.now(dt.UTC).timestamp()
+            )
+        except (ValueError, AttributeError, IndexError, TypeError, OverflowError):
+            return False
+
+    def _raise_for_cci_refresh_error(self, response: requests.Response) -> None:
+        status = response.status_code
+        if status == 200:
+            return
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+        code = str(data.get("code")) if isinstance(data, dict) else ""
+        safe_code = code if len(code) == 4 and code.isdecimal() else "unknown"
+        message = f"CCI token refresh failed: HTTP {status}, code={safe_code}"
+        if status >= 500:
+            raise ServiceTemporaryUnavailable(message)
+        if status == 429:
+            error = RateLimitingError(message)
+            retry_after = response.headers.get("Retry-After")
+            if isinstance(retry_after, str) and retry_after.isdecimal():
+                error.retry_after = int(retry_after)
+            raise error
+        if code in {"9035", "9036", "9037"}:
+            raise PolicyRestrictionError(message)
+        if status == 401 or code in {"9034", "4111"}:
+            raise AuthenticationTokenExpiredError(message)
+        raise APIError(message)
 
     def _cci_timezone_offset(self) -> str:
         """Current UTC offset of the data timezone as '+HH:MM'."""
