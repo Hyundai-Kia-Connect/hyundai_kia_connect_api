@@ -201,7 +201,7 @@ def test_dewarp_fisheye_maps_pixels_through_the_lens_model():
 def test_dewarp_fisheye_blacks_out_pixels_beyond_the_field_of_view():
     from PIL import Image
 
-    out = dewarp_fisheye(Image.new("RGB", (960, 720), (200, 200, 200)), 80.0)
+    out = dewarp_fisheye(Image.new("L", (960, 720), 200), 80.0)
     assert out is not None
     assert out.getpixel((0, 0)) == (0, 0, 0)
     assert out.getpixel((480, 360)) == (200, 200, 200)
