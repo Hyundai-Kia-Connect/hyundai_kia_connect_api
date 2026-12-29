@@ -2,6 +2,7 @@
 
 import datetime as dt
 import io
+import math
 import sys
 
 import pytest
@@ -10,12 +11,12 @@ from hyundai_kia_connect_api.svm import SVMDetails
 from hyundai_kia_connect_api.svm_image import (
     camera_fov_deg,
     crop_view,
+    dewarp_fisheye,
     render_views,
     to_jpeg_bytes,
 )
 
 pytest.importorskip("PIL", reason="svm_image tests need the [image] extra")
-pytest.importorskip("numpy", reason="svm_image tests need the [image] extra")
 
 # Mirrors the live USA capture layout: composite 4472x720, cameras 960 wide,
 # top (bird's-eye) 632 wide. image_sizes = (panorama_w, panorama_h,
@@ -173,10 +174,37 @@ def test_render_views_dewarp_without_calibration_serves_raw():
         assert dewarped[key] == raw[key]
 
 
-def test_render_views_missing_numpy_raises_with_hint(monkeypatch):
-    monkeypatch.setitem(sys.modules, "numpy", None)
-    with pytest.raises(ImportError, match=r"hyundai_kia_connect_api\[image\]"):
-        render_views(_make_details(valid_angle_of_view=_calibration()), dewarp=True)
+def test_dewarp_fisheye_maps_pixels_through_the_lens_model():
+    # Each source pixel encodes its own position, so the output reveals where
+    # it was sampled from.
+    from PIL import Image
+
+    w, h, fov, out_fov = 960, 720, 80.0, 62.0
+    horizontal = Image.linear_gradient("L").rotate(90).resize((w, h))
+    vertical = Image.linear_gradient("L").resize((w, h))
+    src = Image.merge("RGB", (horizontal, vertical, Image.new("L", (w, h))))
+    out = dewarp_fisheye(src, fov, output_fov_deg=out_fov)
+    assert out is not None
+
+    f_fish = (h / 2) / math.radians(fov / 2)
+    f_rect = (w / 2) / math.tan(math.radians(out_fov / 2))
+    for x, y in ((5, 5), (100, 333), (480, 360), (717, 95), (950, 710)):
+        dx, dy = x - (w - 1) / 2, y - (h - 1) / 2
+        r = math.hypot(dx, dy)
+        scale = f_fish * math.atan2(r, f_rect) / r
+        expected = src.getpixel(
+            (round((w - 1) / 2 + dx * scale), round((h - 1) / 2 + dy * scale))
+        )
+        assert _close(out.getpixel((x, y)), expected, tol=1)
+
+
+def test_dewarp_fisheye_blacks_out_pixels_beyond_the_field_of_view():
+    from PIL import Image
+
+    out = dewarp_fisheye(Image.new("L", (960, 720), 200), 80.0)
+    assert out is not None
+    assert out.getpixel((0, 0)) == (0, 0, 0)
+    assert out.getpixel((480, 360)) == (200, 200, 200)
 
 
 def test_render_views_degenerate_sizes_omits_views():

@@ -36,7 +36,7 @@ jobs:
 
                       const otherPrs = authorPrs
                           .filter((p) => p.number !== pr.number)
-                          .map((p) => `- #${p.number}`)
+                          .map((p) => `- \`#${p.number}\``)
                           .join("\n");
                       await github.rest.issues.createComment({
                           ...context.repo,

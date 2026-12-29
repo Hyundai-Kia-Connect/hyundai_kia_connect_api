@@ -57,7 +57,7 @@ from .const import (
     LAMP_MODE,
     ORDER_STATUS,
     PRESSURE_SCALES,
-    SEAT_LOCATION,
+    SEAT_LOCATIONS,
     SEAT_STATUS,
     TEMPERATURE_UNITS,
     USER_AGENT_OK_HTTP,
@@ -113,6 +113,7 @@ from .utils import (
     raise_for_http_status,
     refine_dte_distance,
     rounded_climate_temperature,
+    to_driver_passenger,
 )
 from .Vehicle import DailyDrivingStats, Vehicle
 
@@ -1533,8 +1534,9 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             self._update_vehicle_gspa_location(token, vehicle)
 
     def update_vehicle_profile(self, token: Token, vehicle: Vehicle) -> None:
-        """Legacy-SPA vehicle profile on ccapi:8080 — the only clmtCtrlOption
-        source. Authenticated with a legacy app identity (pre-CCI stamp +
+        """Legacy-SPA vehicle profile on ccapi:8080 — the source of
+        clmtCtrlOption and drvSeatLoc.
+        Authenticated with a legacy app identity (pre-CCI stamp +
         lazily registered legacy-SPA device id; the CCI uuid is unknown to
         ccapi:8080) and the CCS token from the login exchange. Genesis is
         skipped: no verified legacy-SPA profile read.
@@ -1550,6 +1552,9 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         raise_for_http_status(response, "vehicle profile")
         profile = response.json()
         _check_response_for_errors(profile)
+        vehicle.driver_seat_location = SEAT_LOCATIONS.get(
+            get_child_value(profile, "resMsg.vinInfo.0.option.drvSeatLoc")
+        )
         level = int_or_none(
             get_child_value(profile, "resMsg.vinInfo.0.option.clmtCtrlOption")
         )
@@ -2862,16 +2867,22 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
     # Remote control (GSPA) — climate / engine / pet care
     # ------------------------------------------------------------------
 
-    @staticmethod
     def _build_seat_climate_info(
-        options: ClimateRequestOptions,
+        self, vehicle: Vehicle, options: ClimateRequestOptions
     ) -> dict[str, Any] | None:
-        """Map ClimateRequestOptions seat fields to the seatClimateInfo shape."""
+        """Map ClimateRequestOptions seat fields to the seatClimateInfo shape.
+
+        The options are physical sides; the front wire keys are driver/passenger.
+        """
+        drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
+        drv_seat, psg_seat = to_driver_passenger(
+            drv_seat_loc, options.front_left_seat, options.front_right_seat
+        )
         info: dict[str, Any] = {}
-        if options.front_left_seat is not None:
-            info["drvSeatClimateState"] = options.front_left_seat
-        if options.front_right_seat is not None:
-            info["psgSeatClimateState"] = options.front_right_seat
+        if drv_seat is not None:
+            info["drvSeatClimateState"] = drv_seat
+        if psg_seat is not None:
+            info["psgSeatClimateState"] = psg_seat
         if options.rear_left_seat is not None:
             info["rlSeatClimateState"] = options.rear_left_seat
         if options.rear_right_seat is not None:
@@ -2906,7 +2917,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             body["strgWhlHeating"] = options.steering_wheel
         if options.side_rear_mirror_heating is not None:
             body["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-        seat_info = self._build_seat_climate_info(options)
+        seat_info = self._build_seat_climate_info(vehicle, options)
         if seat_info:
             body["seatClimateInfo"] = seat_info
         if options.set_temp is not None:
@@ -2967,7 +2978,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
                 body["strgWhlHeating"] = options.steering_wheel
             if options.side_rear_mirror_heating is not None:
                 body["sideRearMirrorHeating"] = options.side_rear_mirror_heating
-            seat_info = self._build_seat_climate_info(options)
+            seat_info = self._build_seat_climate_info(vehicle, options)
             if seat_info:
                 body["seatClimateInfo"] = seat_info
             if options.set_temp is not None:
@@ -3078,15 +3089,13 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         """
         body: dict[str, Any] = {"command": "open"}
         drv_seat_loc = options.driver_seat_location or self._get_drv_seat_loc(vehicle)
-        drv_key, psg_key = (
-            ("psgSeatWindow", "drvSeatWindow")
-            if drv_seat_loc == SEAT_LOCATION.RIGHT
-            else ("drvSeatWindow", "psgSeatWindow")
+        drv_state, psg_state = to_driver_passenger(
+            drv_seat_loc, options.front_left, options.front_right
         )
-        if options.front_left is not None:
-            body[drv_key] = options.front_left.value
-        if options.front_right is not None:
-            body[psg_key] = options.front_right.value
+        if drv_state is not None:
+            body["drvSeatWindow"] = drv_state.value
+        if psg_state is not None:
+            body["psgSeatWindow"] = psg_state.value
         if options.back_left is not None:
             body["rlSeatWindow"] = options.back_left.value
         if options.back_right is not None:

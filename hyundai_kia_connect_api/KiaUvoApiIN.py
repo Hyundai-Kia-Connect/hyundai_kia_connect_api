@@ -29,7 +29,13 @@ from .const import (
 )
 from .exceptions import AuthenticationError
 from .Token import Token
-from .utils import get_child_value, get_hex_temp_into_index, get_index_into_hex_temp
+from .utils import (
+    distance_with_unit,
+    float_or_none,
+    get_child_value,
+    get_hex_temp_into_index,
+    get_index_into_hex_temp,
+)
 from .Vehicle import (
     TripInfo,
     Vehicle,
@@ -243,20 +249,16 @@ class KiaUvoApiIN(ApiImplType1):
 
         # Converts temp to usable number. Currently only support celsius.
         # Future to do is check unit in case the care itself is set to F.
-        if get_child_value(state, "airTemp.value"):
-            tempIndex = cast(
-                int, get_hex_temp_into_index(get_child_value(state, "airTemp.value"))
-            )
-
-            vehicle.air_temperature = (
-                self.temperature_range[tempIndex],
-                TEMPERATURE_UNITS[
-                    get_child_value(
-                        state,
-                        "airTemp.unit",
-                    )
-                ],
-            )
+        air_temp_value = get_child_value(state, "airTemp.value")
+        if air_temp_value:
+            try:
+                tempIndex = cast(int, get_hex_temp_into_index(air_temp_value))
+                vehicle.air_temperature = (
+                    self.temperature_range[tempIndex],
+                    TEMPERATURE_UNITS[get_child_value(state, "airTemp.unit")],
+                )
+            except (ValueError, IndexError, KeyError):
+                _LOGGER.debug(f"{DOMAIN} - Unparsable airTemp value: {air_temp_value}")
         vehicle.defrost_is_on = get_child_value(state, "defrost")
         steer_wheel_heat = get_child_value(state, "steerWheelHeat")
         if steer_wheel_heat in [0, 2]:
@@ -313,12 +315,12 @@ class KiaUvoApiIN(ApiImplType1):
             state,
             "dte.value",
         ):
-            vehicle.fuel_driving_range = (
+            vehicle.fuel_driving_range = distance_with_unit(
                 get_child_value(
                     state,
                     "dte.value",
                 ),
-                DISTANCE_UNITS[get_child_value(state, "dte.unit")],
+                get_child_value(state, "dte.unit"),
             )
 
         vehicle.washer_fluid_warning_is_on = get_child_value(state, "washerFluidStatus")
@@ -408,40 +410,32 @@ class KiaUvoApiIN(ApiImplType1):
                 "m",
             )
 
-            vehicle.ev_driving_range = (
-                round(
-                    float(
-                        get_child_value(
-                            state,
-                            "evStatus.drvDistance.0.rangeByFuel.evModeRange.value",
-                        )
-                    ),
-                    1,
+            ev_range = float_or_none(
+                get_child_value(
+                    state,
+                    "evStatus.drvDistance.0.rangeByFuel.evModeRange.value",
+                )
+            )
+            vehicle.ev_driving_range = distance_with_unit(
+                None if ev_range is None else round(ev_range, 1),
+                get_child_value(
+                    state,
+                    "evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "evStatus.drvDistance.0.rangeByFuel.evModeRange.unit",
-                    )
-                ],
             )
 
-            vehicle.total_driving_range = (
-                round(
-                    float(
-                        get_child_value(
-                            state,
-                            "evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.value",
-                        )
-                    ),
-                    1,
+            total_range = float_or_none(
+                get_child_value(
+                    state,
+                    "evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.value",
+                )
+            )
+            vehicle.total_driving_range = distance_with_unit(
+                None if total_range is None else round(total_range, 1),
+                get_child_value(
+                    state,
+                    "evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
                 ),
-                DISTANCE_UNITS[
-                    get_child_value(
-                        state,
-                        "evStatus.drvDistance.0.rangeByFuel.totalAvailableRange.unit",
-                    )
-                ],
             )
             vehicle.sunroof_is_open = get_child_value(state, "sunroofOpen")
             vehicle.ev_charge_port_door_is_open = bool(

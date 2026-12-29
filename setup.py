@@ -36,7 +36,7 @@ setup(
     install_requires=requirements,
     extras_require={
         "google": ["geopy>=2.2.0"],
-        "image": ["Pillow>=10.0.0", "numpy>=1.26.0"],
+        "image": ["Pillow>=10.0.0"],
     },
     license="MIT license",
     long_description=long_description,
@@ -52,6 +52,6 @@ setup(
     test_suite="tests",
     tests_require=test_requirements,
     url="https://github.com/Hyundai-Kia-Connect/hyundai_kia_connect_api",
-    version="5.11.0",
+    version="5.12.1",
     zip_safe=False,
 )

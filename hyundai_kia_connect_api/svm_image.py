@@ -10,12 +10,10 @@ High-level entry point: render_views() returns all 5 views as JPEG bytes in
 one call. The low-level helpers are public for power consumers (panoramic
 viewers).
 
-Pillow and numpy are optional (the ``image`` extra); imports are lazy so the
-module imports without them. Missing Pillow raises ImportError with an
-install hint. A low-level dewarp failure (bad FOV, missing calibration)
-falls back to the raw fisheye crop, but ``render_views(dewarp=True)`` with
-numpy missing raises ImportError with the install hint — an explicit dewarp
-request must fail loud. JPEG encoding is quality 100, 4:4:4 so the car's
+Pillow is optional (the ``image`` extra); imports are lazy so the module
+imports without it. Missing Pillow raises ImportError with an install hint.
+A low-level dewarp failure (bad FOV, missing calibration) falls back to the
+raw fisheye crop. JPEG encoding is quality 100, 4:4:4 so the car's
 JPEG stays the only lossy generation.
 """
 
@@ -24,6 +22,7 @@ from __future__ import annotations
 import io
 import math
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from .svm import SVMDetails
@@ -37,6 +36,10 @@ IMAGE_EXTRA_HINT = (
     "install the hyundai_kia_connect_api[image] extra "
     "(e.g. pip install 'hyundai_kia_connect_api[image]')"
 )
+
+
+# Dewarp grid spacing in output pixels; smaller is more exact but slower.
+_MESH_STEP = 32
 
 
 @dataclass(frozen=True)
@@ -98,11 +101,9 @@ def dewarp_fisheye(
     the fisheye's half-FOV, r_fish = f_fish*theta places the source pixel,
     otherwise the output pixel is black (beyond the captured field).
 
-    Source pixels are sampled with bilinear interpolation (vectorized numpy)
-    so the upsampled edges of the rectilinear output stay smooth; the caller
-    owns the single JPEG re-encode (quality=100, 4:4:4) so there is no
-    intermediate lossy generation between the car's JPEG and the served
-    image.
+    The mapping is computed on a coarse grid and Pillow's C mesh transform
+    interpolates between grid points (bilinear sampling), which stays within
+    a fraction of a pixel of the exact mapping at a tiny share of the cost.
 
     Args:
         src: source PIL image (a full-frame fisheye segment). Converted to
@@ -117,70 +118,57 @@ def dewarp_fisheye(
     caller can fall back to the raw fisheye.
     """
     try:
-        import numpy as np
+        from PIL import Image, ImageDraw
     except ImportError:
         return None
-    try:
-        if src.mode != "RGB":
-            src = src.convert("RGB")
-        arr = np.asarray(src)
-        h, w = arr.shape[:2]
-    except Exception:
-        return None
 
+    w, h = src.size
     if not 0 < fisheye_fov_deg <= 180 or w == 0 or h == 0:
         return None
     out_w, out_h = out_size if out_size is not None else (w, h)
     out_fov = fisheye_fov_deg if output_fov_deg is None else output_fov_deg
-    if not 0 < out_fov <= 180 or out_w == 0 or out_h == 0:
+    if not 0 < out_fov <= 180 or out_w <= 0 or out_h <= 0:
         return None
+    if src.mode != "RGB":
+        src = src.convert("RGB")
 
     fisheye_half = math.radians(fisheye_fov_deg) / 2.0
-    out_half = math.radians(out_fov) / 2.0
     # r = f_fish * theta; r_edge = min side/2 at theta = fisheye_half.
     f_fish = (min(w, h) / 2.0) / fisheye_half
     # rectilinear: r = f_rect * tan(theta).
-    f_rect = (out_w / 2.0) / math.tan(out_half)
+    f_rect = (out_w / 2.0) / math.tan(math.radians(out_fov) / 2.0)
 
-    cx, cy = (w - 1) / 2.0, (h - 1) / 2.0
-    ox, oy = (out_w - 1) / 2.0, (out_h - 1) / 2.0
+    def source_point(x: int, y: int) -> tuple[float, float]:
+        dx, dy = x - out_w / 2.0, y - out_h / 2.0
+        r = math.hypot(dx, dy)
+        scale = f_fish * math.atan2(r, f_rect) / r if r else f_fish / f_rect
+        return w / 2.0 + dx * scale, h / 2.0 + dy * scale
 
-    ys, xs = np.indices((out_h, out_w), dtype=np.float32)
-    dx = xs - ox
-    dy = ys - oy
-    r = np.sqrt(dx * dx + dy * dy)
-    theta = np.arctan2(r, f_rect)  # rectilinear radius -> polar angle
-    r_fish = f_fish * theta  # equidistant fisheye radius
-    ang = np.arctan2(dy, dx)
-    src_x = cx + r_fish * np.cos(ang)
-    src_y = cy + r_fish * np.sin(ang)
+    xs = [*range(0, out_w, _MESH_STEP), out_w]
+    ys = [*range(0, out_h, _MESH_STEP), out_h]
+    points = {(x, y): source_point(x, y) for x in xs for y in ys}
+    mesh = [
+        (
+            (x0, y0, x1, y1),
+            # Pillow's quad corner order: NW, SW, SE, NE.
+            (*points[x0, y0], *points[x0, y1], *points[x1, y1], *points[x1, y0]),
+        )
+        for x0, x1 in pairwise(xs)
+        for y0, y1 in pairwise(ys)
+    ]
+    out = src.transform(
+        (out_w, out_h), Image.Transform.MESH, mesh, Image.Resampling.BILINEAR
+    )
 
-    valid = theta <= fisheye_half
-    # Bilinear sampling: blend the 4 source neighbors per output pixel so the
-    # upsampled rectilinear edges stay smooth instead of nearest-neighbor
-    # blockiness. Neighbors are clamped to the frame for samples near/beyond
-    # the fisheye circle; out-of-circle pixels are zeroed by `valid` below.
-    x0 = np.floor(src_x).astype(np.int32)
-    y0 = np.floor(src_y).astype(np.int32)
-    fx = (src_x - x0).astype(np.float32)[..., None]
-    fy = (src_y - y0).astype(np.float32)[..., None]
-    x0c = np.clip(x0, 0, w - 1)
-    x1c = np.clip(x0 + 1, 0, w - 1)
-    y0c = np.clip(y0, 0, h - 1)
-    y1c = np.clip(y0 + 1, 0, h - 1)
-    tl = arr[y0c, x0c].astype(np.float32)
-    tr = arr[y0c, x1c].astype(np.float32)
-    bl = arr[y1c, x0c].astype(np.float32)
-    br = arr[y1c, x1c].astype(np.float32)
-    top = tl * (1 - fx) + tr * fx
-    bot = bl * (1 - fx) + br * fx
-    out = top * (1 - fy) + bot * fy
-    out = np.clip(out, 0, 255).astype(np.uint8)
-    out[~valid] = 0
-
-    from PIL import Image
-
-    return Image.fromarray(out, "RGB")
+    radius = f_rect * math.tan(fisheye_half)
+    if radius < math.hypot(out_w, out_h) / 2.0:
+        mask = Image.new("L", out.size, 0)
+        cx, cy = (out_w - 1) / 2.0, (out_h - 1) / 2.0
+        ImageDraw.Draw(mask).ellipse(
+            (cx - radius, cy - radius, cx + radius, cy + radius), fill=255
+        )
+        out = Image.composite(out, Image.new("RGB", out.size), mask)
+    return out
 
 
 def to_jpeg_bytes(img: Image.Image) -> bytes:
@@ -236,17 +224,8 @@ def render_views(details: SVMDetails, *, dewarp: bool = False) -> dict[str, byte
     ``details.valid_angle_of_view``, output FOV = clamp(fov * 0.78, 50, 85));
     TOP is never dewarped. Views that cannot be cropped are omitted — no
     exception for per-view failures. Raises ImportError with an install hint
-    when Pillow is missing, and — with ``dewarp=True`` — when numpy is
-    missing (the caller explicitly asked for dewarp; a silent raw fallback
-    would hide the misconfiguration).
+    when Pillow is missing.
     """
-    if dewarp:
-        try:
-            import numpy  # noqa: F401
-        except ImportError as err:
-            raise ImportError(
-                f"SVM dewarp requires numpy ({IMAGE_EXTRA_HINT})"
-            ) from err
     views: dict[str, bytes] = {}
     for order, view in enumerate(VIEWS):
         img = crop_view(details, view.key)
