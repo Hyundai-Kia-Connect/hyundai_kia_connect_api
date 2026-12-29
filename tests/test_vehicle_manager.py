@@ -222,3 +222,69 @@ def test_hazard_lights_stay_ungated(monkeypatch):
     vehicle.supports.hazard = False
     manager.start_hazard_lights_and_horn("car-123")
     assert manager.api.calls == ["hazard"]
+
+
+def test_concurrent_refresh_uses_one_token_rotation(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    api = DummyApi()
+    monkeypatch.setattr(
+        VehicleManager, "get_implementation_by_region_brand", lambda *a: api
+    )
+    manager = VehicleManager(region=3, brand=1, username="u", password="p", pin="1234")
+    manager.token = Token(username="u", password="p", valid_until=dt.datetime.min)
+    entered, release, second_started = Event(), Event(), Event()
+    calls = []
+
+    def refresh(token):
+        calls.append(token)
+        entered.set()
+        assert release.wait(2)
+        return Token(
+            username="u",
+            password="p",
+            valid_until=dt.datetime.now(dt.UTC) + dt.timedelta(hours=1),
+        )
+
+    def second():
+        second_started.set()
+        return manager.check_and_refresh_token()
+
+    monkeypatch.setattr(api, "refresh_access_token", refresh)
+    with ThreadPoolExecutor(2) as pool:
+        a = pool.submit(manager.check_and_refresh_token)
+        assert entered.wait(1)
+        b = pool.submit(second)
+        assert second_started.wait(1)
+        # Allow the second caller to reach the refresh path if it isn't serialized.
+        try:
+            b.result(timeout=0.1)
+        except TimeoutError:
+            pass
+        release.set()
+        assert a.result(timeout=2) is True
+        assert b.result(timeout=2) is False
+    assert len(calls) == 1
+
+
+def test_failed_refresh_is_not_immediately_repeated(monkeypatch):
+    from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
+
+    api = DummyApi()
+    monkeypatch.setattr(
+        VehicleManager, "get_implementation_by_region_brand", lambda *a: api
+    )
+    manager = VehicleManager(region=3, brand=1, username="u", password="p", pin="1234")
+    manager.token = Token(username="u", password="p", valid_until=dt.datetime.min)
+    calls = []
+
+    def refresh(token):
+        calls.append(token)
+        raise ServiceTemporaryUnavailable("temporary")
+
+    monkeypatch.setattr(api, "refresh_access_token", refresh)
+    for _ in range(2):
+        with pytest.raises(ServiceTemporaryUnavailable):
+            manager.check_and_refresh_token()
+    assert len(calls) == 1
