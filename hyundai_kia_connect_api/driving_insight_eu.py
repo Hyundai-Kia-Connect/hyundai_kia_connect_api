@@ -114,6 +114,8 @@ def _merge_di_daily_stats(
             )
         )
     }
+    if not di_rows:
+        return list((cached_gspa | fresh).values())
     merged = dict(fresh)
     for row in di_rows:
         if row.date is not None:
@@ -199,20 +201,22 @@ class DrivingInsightMixin:
             "Accept-Language": self.LANGUAGE or "en",
         }
         url = f"{self.DI_BASE_URL}{path}"
+        endpoint = path.partition("?")[0]
+        if vehicle.VIN:
+            endpoint = endpoint.replace(vehicle.VIN, "{vin}")
         try:
             resp = requests.get(url, headers=headers, timeout=(5, 30))
         except requests.RequestException:
-            _LOGGER.debug(f"{DOMAIN} - DI request failed: {path}")
+            _LOGGER.debug(f"{DOMAIN} - DI request failed: {endpoint}")
             return None
         try:
             body = resp.json()
         except ValueError:
-            _LOGGER.debug(f"{DOMAIN} - DI non-JSON response: {path}")
+            _LOGGER.debug(f"{DOMAIN} - DI non-JSON response: {endpoint}")
             return None
         if resp.status_code != 200 or body.get("status") != "success":
             _LOGGER.debug(
-                f"{DOMAIN} - DI read unavailable: {path} HTTP "
-                f"{resp.status_code} {str(body.get('resultMessage'))[:120]}"
+                f"{DOMAIN} - DI read unavailable: {endpoint} HTTP {resp.status_code}"
             )
             return None
         data = body.get("data")
@@ -404,11 +408,9 @@ class DrivingInsightMixin:
         *,
         gspa_daily_stats: list[DailyDrivingStats] | None = None,
     ) -> None:
-        """Fill rolling 30-day totals and daily rows; DI values are kWh.
-
-        Issue #1319 reports possible overflow upstream; totals agreeing with
-        daily sums cannot prove those counters are correct.
-        """
+        """Convert DI energy from kWh to Wh without changing lifetime counters."""
+        vehicle.energy_consumed_30d = None
+        vehicle.energy_regenerated_30d = None
         features = vehicle.driving_insight_supported_features or []
         if DRIVING_INSIGHT_FEATURE.EV_ENERGY_USAGE not in features:
             return
@@ -416,6 +418,7 @@ class DrivingInsightMixin:
             token, vehicle, f"/drive-history/ev-stats?vin={vehicle.VIN}"
         )
         if not data:
+            _LOGGER.warning("%s - DI ev-stats unavailable", DOMAIN)
             return
         totals = data.get("evStatistics")
         if isinstance(totals, dict):
@@ -477,7 +480,7 @@ class DrivingInsightMixin:
                 missing_date,
                 invalid_date,
             )
-        if daily_stats:
+        if daily_stats or not rows:
             vehicle.daily_stats = _merge_di_daily_stats(
                 daily_stats, gspa_daily_stats or [], vehicle.daily_stats
             )

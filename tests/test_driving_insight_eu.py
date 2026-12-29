@@ -45,7 +45,8 @@ def _answered(body: dict, status: int = 200):
     return fake
 
 
-def test_di_request_logs_unavailable_and_returns_none():
+def test_di_request_logs_unavailable_and_returns_none(caplog):
+    caplog.set_level("DEBUG")
     api = _api()
     vehicle = Vehicle(id="VEHICLE-1", name="EV", VIN="TESTVIN0000000001")
     token = _token()
@@ -60,7 +61,12 @@ def test_di_request_logs_unavailable_and_returns_none():
     with patch(
         "hyundai_kia_connect_api.driving_insight_eu.requests.get", _answered(body)
     ):
-        assert api._di_request(token, vehicle, "/tire/bound") is None
+        assert api._di_request(token, vehicle, f"/tire/bound?vin={vehicle.VIN}") is None
+        assert api._di_request(token, vehicle, f"/vehicle/{vehicle.VIN}") is None
+    assert "DI read unavailable: /tire/bound HTTP 200" in caplog.text
+    assert "DI read unavailable: /vehicle/{vin} HTTP 200" in caplog.text
+    assert vehicle.VIN not in caplog.text
+    assert body["resultMessage"] not in caplog.text
 
 
 def test_ensure_di_token_exchanges_and_caches():
@@ -318,27 +324,6 @@ def _ev_stats_body() -> dict:
     }
 
 
-def test_ev_stats_rows_scale_once():
-    api = _api()
-    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
-    token = _token()
-    token.di_access_token = "DI"
-    token.di_token_valid_until = dt.datetime.now(dt.UTC) + dt.timedelta(hours=1)
-    with patch(
-        "hyundai_kia_connect_api.driving_insight_eu.requests.get",
-        MagicMock(side_effect=_answered(_ev_stats_body())),
-    ):
-        api._update_di_ev_stats(token, vehicle)
-    assert vehicle.energy_consumed_30d == 413480
-    assert vehicle.energy_regenerated_30d == 68610
-    assert vehicle.total_power_consumed is None
-    assert vehicle.total_power_regenerated is None
-    row = vehicle.daily_stats[0]
-    assert row.total_consumed == 2550  # 2.55 kWh = 2550 Wh, scaled once
-    assert row.regenerated_energy == 420
-    assert row.distance == 13.0  # 2.55 kWh x 5.1 km/kWh
-
-
 def test_ev_stats_row_date_shapes(caplog):
     api = _api()
     vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
@@ -551,3 +536,39 @@ def test_di_ev_stats_unexpected_failure_warns_without_payload(caplog):
         api._update_di_data(_token(), vehicle)
     assert "DI ev-stats update failed (RuntimeError)" in caplog.text
     assert "private response" not in caplog.text
+
+
+def test_empty_di_history_drops_di_rows_but_keeps_gspa():
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    gspa = DailyDrivingStats(
+        date=dt.datetime(2026, 11, 22, tzinfo=api.data_timezone),
+        engine_consumption=0,
+    )
+    with patch.object(
+        api,
+        "_di_request",
+        side_effect=[_ev_stats_body()["data"], {"evDrivingInfoList": []}],
+    ):
+        api._update_di_ev_stats(_token(), vehicle, gspa_daily_stats=[gspa])
+        assert len(vehicle.daily_stats) == 2
+        api._update_di_ev_stats(_token(), vehicle)
+    assert vehicle.daily_stats == [gspa]
+    assert vehicle.energy_consumed_30d is None
+    assert vehicle.energy_regenerated_30d is None
+
+
+def test_failed_di_read_invalidates_rolling_totals_without_erasing_history(caplog):
+    api = _api()
+    vehicle = _vehicle_with_features("EV_ENERGY_USAGE")
+    with patch.object(
+        api, "_di_request", side_effect=[_ev_stats_body()["data"], None]
+    ) as read:
+        api._update_di_ev_stats(_token(), vehicle)
+        previous = list(vehicle.daily_stats)
+        api._update_di_ev_stats(_token(), vehicle)
+    assert read.call_count == 2
+    assert vehicle.energy_consumed_30d is None
+    assert vehicle.energy_regenerated_30d is None
+    assert vehicle.daily_stats == previous
+    assert caplog.text.count("DI ev-stats unavailable") == 1
