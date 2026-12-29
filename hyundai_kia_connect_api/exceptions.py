@@ -78,6 +78,16 @@ class RateLimitingError(APIError):
     Raised when we get rate limited by the server
     """
 
+    retry_after: int | None = None
+
+
+class PolicyRestrictionError(APIError):
+    """The server explicitly denied an operation under its usage policy."""
+
+
+class AccountRestrictedError(PolicyRestrictionError):
+    """The identity provider explicitly restricted the account or session."""
+
 
 class NoDataFound(APIError):
     """
