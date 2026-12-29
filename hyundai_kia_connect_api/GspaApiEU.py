@@ -1390,20 +1390,14 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
     # GSPA GET helper
     # ------------------------------------------------------------------
 
-    def _gspa_get(
+    def _gspa_get_response(
         self,
         token: Token,
         vehicle: Vehicle,
         endpoint: str,
         params: dict[str, Any] | None = None,
         timeout: tuple[float, float] = (5, 30),
-    ) -> dict[str, Any] | None:
-        """GET from a GSPA endpoint (X-Stamp gated).
-
-        GSPA endpoints use the CCSP host + /gspa/v1/ prefix.
-        Response envelope: {"data": {...}, "metaInfo": {"retCode": "S", "resCode": "200-000"}}
-        Returns the data (domain payload) dict, or None on business errors.
-        """
+    ) -> requests.Response:
         self._validate_ccs_token(token)
         car_id = vehicle.id
         url = self.CCSP_API_URL + f"/gspa/v1/{endpoint.format(carId=car_id)}"
@@ -1411,44 +1405,35 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             token, vehicle.ccu_ccs2_protocol_support or 0
         )
 
-        location_poll = endpoint == "location/vehicles/{carId}/update-status"
         response = requests.get(url, headers=headers, params=params, timeout=timeout)
         if response.status_code == 401:
             raise AuthenticationError("GSPA: Token expired or invalid")
-        if location_poll and response.status_code == 429:
-            raise RateLimitingError("GSPA location request rate limited")
+        return response
+
+    def _gspa_get(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        endpoint: str,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any] | None:
+        """GET from a GSPA endpoint (X-Stamp gated).
+
+        GSPA endpoints use the CCSP host + /gspa/v1/ prefix.
+        Response envelope: {"data": {...}, "metaInfo": {"retCode": "S", "resCode": "200-000"}}
+        Returns the data (domain payload) dict, or None on business errors.
+        """
+        response = self._gspa_get_response(token, vehicle, endpoint, params)
         try:
             data: dict[str, Any] = response.json()
         except ValueError:
-            if location_poll:
-                raise InvalidAPIResponseError(
-                    "GSPA location response is not JSON"
-                ) from None
             raise APIError(
                 f"GSPA error: HTTP {response.status_code} "
                 f"non-JSON body: {response.text[:200]!r}"
             )
-        if location_poll and (
-            not isinstance(data, dict) or not isinstance(data.get("metaInfo"), dict)
-        ):
-            raise InvalidAPIResponseError("GSPA location response has no metaInfo")
         meta: dict[str, Any] = data.get("metaInfo", {})
         res_code = meta.get("resCode", "")
 
-        if location_poll and (
-            response.status_code >= 400 or meta.get("retCode") != "S"
-        ):
-            # 403-006 is a location-specific duplicate in the live capture.
-            if res_code in ("403-006", "400-004"):
-                raise DuplicateRequestError("GSPA location request duplicated")
-            if response.status_code == 403 or str(res_code).startswith("403"):
-                raise AuthenticationError("GSPA location request rejected")
-            if str(res_code).startswith("429"):
-                raise RateLimitingError("GSPA location request rate limited")
-            # Reuse the common mapping without including server payload or VIN.
-            self._raise_gspa_error(
-                response.status_code, {"metaInfo": {"resCode": res_code}}
-            )
         if response.status_code == 403:
             raise APIError(f"GSPA auth error: {res_code} {meta.get('message', '')}")
         if response.status_code >= 400:
@@ -1670,16 +1655,47 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             _LOGGER.debug(f"{DOMAIN} - GSPA location stored-status failed")
             return None
 
+    def _parse_location_response(
+        self, response: requests.Response
+    ) -> dict[str, Any] | None:
+        if response.status_code == 429:
+            raise RateLimitingError("GSPA location request rate limited")
+        try:
+            data = response.json()
+        except ValueError:
+            raise InvalidAPIResponseError(
+                "GSPA location response is not JSON"
+            ) from None
+        if not isinstance(data, dict) or not isinstance(data.get("metaInfo"), dict):
+            raise InvalidAPIResponseError("GSPA location response has no metaInfo")
+        meta = data["metaInfo"]
+        if response.status_code >= 400 or meta.get("retCode") != "S":
+            res_code = meta.get("resCode", "")
+            # 403-006 is a location-specific duplicate in the live capture.
+            if res_code in ("403-006", "400-004"):
+                raise DuplicateRequestError("GSPA location request duplicated")
+            if response.status_code == 403 or str(res_code).startswith("403"):
+                raise AuthenticationError("GSPA location request rejected")
+            if str(res_code).startswith("429"):
+                raise RateLimitingError("GSPA location request rate limited")
+            # Reuse the common mapping without including server payload or VIN.
+            self._raise_gspa_error(
+                response.status_code, {"metaInfo": {"resCode": res_code}}
+            )
+        payload = data.get("data")
+        return payload if isinstance(payload, dict) else None
+
     def update_vehicle_location(self, token: Token, vehicle: Vehicle) -> bool:
         """Wake the vehicle for GPS only; the poll time is the untrusted car clock."""
         started = dt.datetime.now(dt.UTC)
         try:
-            data = self._gspa_get(
+            response = self._gspa_get_response(
                 token,
                 vehicle,
                 "location/vehicles/{carId}/update-status",
                 timeout=(5, 145),
             )
+            data = self._parse_location_response(response)
         except DuplicateRequestError:
             return False
         except requests.exceptions.Timeout as err:
@@ -1687,7 +1703,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         except requests.exceptions.RequestException as err:
             raise APIError("GSPA location request failed") from err
 
-        if not isinstance(data, dict):
+        if data is None:
             return False
         coord = data.get("coord")
         speed = data.get("speed")

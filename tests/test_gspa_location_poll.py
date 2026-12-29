@@ -1,11 +1,4 @@
-"""Location poll (GSPA update-status long-poll) behavior tests.
-
-Response bodies are redacted live captures (sleeping car in a garage,
-2026-11-12): probes/gspa_location_probe_sleep2.json (poll with the 511
-no-fix sentinel) and gspa_location_probe_sleep3.json (duplicate-window
-rejections, poll with a valid fix). Coordinates replaced with neutral
-values; the wire shape is unchanged.
-"""
+"""GSPA location responses from a sleeping vehicle, with coordinates redacted."""
 
 import datetime as dt
 from unittest.mock import MagicMock, patch
@@ -288,3 +281,22 @@ def test_unsupported_region_does_not_send_request():
     manager.api = ApiImpl()
     with pytest.raises(NotImplementedError):
         manager.update_vehicle_location("test123")
+
+
+def test_geocoder_timeout_keeps_fix_and_discards_previous_address():
+    manager = _manager()
+    manager.geocode_api_enable = True
+    vehicle = manager.get_vehicle("test123")
+    vehicle.geocode = ("Old address", None)
+    vehicle._geocode_latitude = 51.0
+    vehicle._geocode_longitude = 12.0
+    with patch(
+        "requests.get",
+        side_effect=[_resp(200, POLL_BODY_WITH_FIX), requests.Timeout()],
+    ):
+        assert manager.update_vehicle_location(vehicle.id) is True
+    assert (vehicle.location_latitude, vehicle.location_longitude) == (52.52, 13.405)
+    assert vehicle.location_last_received_at is not None
+    assert vehicle.geocode == (None, None)
+    assert vehicle._geocode_latitude is None
+    assert vehicle._geocode_longitude is None

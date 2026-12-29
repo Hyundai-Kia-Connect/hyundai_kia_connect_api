@@ -212,13 +212,19 @@ class VehicleManager:
         token = self._require_token()
         updated = self.api.update_vehicle_location(token, vehicle)
         if updated and self.geocode_api_enable:
-            self.api.update_geocoded_location(
-                token=token,
-                vehicle=vehicle,
-                use_email=self.geocode_api_use_email,
-                provider=self.geocode_provider,
-                API_KEY=self.geocode_api_key,
-            )
+            try:
+                self.api.update_geocoded_location(
+                    token=token,
+                    vehicle=vehicle,
+                    use_email=self.geocode_api_use_email,
+                    provider=self.geocode_provider,
+                    API_KEY=self.geocode_api_key,
+                )
+            except Exception as err:
+                _LOGGER.debug("Reverse geocoding failed: %s", type(err).__name__)
+                vehicle.geocode = None
+                vehicle._geocode_latitude = None
+                vehicle._geocode_longitude = None
         return updated
 
     def get_svm_details(self, vehicle_id: str) -> SVMDetails:
