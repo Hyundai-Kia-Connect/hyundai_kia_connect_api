@@ -619,15 +619,14 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
                 ),
             )
 
-            vehicle.air_temperature = (
-                self.temperature_range[tempIndex],
-                TEMPERATURE_UNITS[
-                    get_child_value(
-                        state,
-                        "vehicleStatus.airTemp.unit",
-                    )
-                ],
+            air_temp_unit = TEMPERATURE_UNITS.get(
+                get_child_value(state, "vehicleStatus.airTemp.unit")
             )
+            if air_temp_unit:
+                vehicle.air_temperature = (
+                    self.temperature_range[tempIndex],
+                    air_temp_unit,
+                )
         vehicle.defrost_is_on = get_child_value(state, "vehicleStatus.defrost")
         steer_wheel_heat = get_child_value(state, "vehicleStatus.steerWheelHeat")
         if steer_wheel_heat in [0, 2]:
@@ -955,15 +954,17 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
                 ),
             )
 
-            vehicle.ev_first_departure_climate_temperature = (
-                self.temperature_range[temp_index],
-                TEMPERATURE_UNITS[
-                    get_child_value(
-                        state,
-                        "vehicleStatus.evStatus.reservChargeInfos.reservChargeInfo.reservChargeInfoDetail.reservFatcSet.airTemp.unit",
-                    )
-                ],
+            departure_temp_unit = TEMPERATURE_UNITS.get(
+                get_child_value(
+                    state,
+                    "vehicleStatus.evStatus.reservChargeInfos.reservChargeInfo.reservChargeInfoDetail.reservFatcSet.airTemp.unit",
+                )
             )
+            if departure_temp_unit:
+                vehicle.ev_first_departure_climate_temperature = (
+                    self.temperature_range[temp_index],
+                    departure_temp_unit,
+                )
 
         if get_child_value(
             state,
@@ -979,15 +980,17 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
                 ),
             )
 
-            vehicle.ev_second_departure_climate_temperature = (
-                self.temperature_range[temp_index],
-                TEMPERATURE_UNITS[
-                    get_child_value(
-                        state,
-                        "vehicleStatus.evStatus.reservChargeInfos.reserveChargeInfo2.reservChargeInfoDetail.reservFatcSet.airTemp.unit",
-                    )
-                ],
+            departure_temp_unit = TEMPERATURE_UNITS.get(
+                get_child_value(
+                    state,
+                    "vehicleStatus.evStatus.reservChargeInfos.reserveChargeInfo2.reservChargeInfoDetail.reservFatcSet.airTemp.unit",
+                )
             )
+            if departure_temp_unit:
+                vehicle.ev_second_departure_climate_temperature = (
+                    self.temperature_range[temp_index],
+                    departure_temp_unit,
+                )
 
         vehicle.ev_first_departure_climate_defrost = get_child_value(
             state,
