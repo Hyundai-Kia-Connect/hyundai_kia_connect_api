@@ -6,7 +6,14 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from hyundai_kia_connect_api.exceptions import APIError, AuthenticationError
+from hyundai_kia_connect_api.exceptions import (
+    AccountRestrictedError,
+    APIError,
+    AuthenticationError,
+    PolicyRestrictionError,
+    RateLimitingError,
+    ServiceTemporaryUnavailable,
+)
 from hyundai_kia_connect_api.GspaApiEU import _parse_gspa_svm_timestamp
 from hyundai_kia_connect_api.HyundaiCciApiEU import HyundaiCciApiEU
 from hyundai_kia_connect_api.KiaCciApiEU import KiaCciApiEU
@@ -263,7 +270,7 @@ def test_base_gspa_get_url_construction():
 
 def test_base_gspa_get_waf_403_html_raises_api_error():
     """A WAF-style 403 with an HTML body raises APIError with a
-    non-JSON body preview — not a raw JSONDecodeError (I1 fix)."""
+    safe status — not a raw JSONDecodeError."""
     api = HyundaiCciApiEU(9, 2, "en")
     token = _make_base_token()
     vehicle = _make_base_vehicle()
@@ -273,14 +280,13 @@ def test_base_gspa_get_waf_403_html_raises_api_error():
     resp.json.side_effect = json.JSONDecodeError("Expecting value", "<html>", 0)
     with (
         patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp),
-        pytest.raises(APIError, match="non-JSON body:"),
+        pytest.raises(APIError, match="non-JSON body"),
     ):
         api._gspa_get(token, vehicle, "status/vehicles/{carId}/stored-status")
 
 
 def test_base_gspa_get_403_json_meta_raises_auth_error():
-    """A 403 with a JSON metaInfo envelope raises APIError carrying the
-    resCode and message (I1 fix — the 403 branch is no longer dead)."""
+    """A JSON 403 uses the shared typed classifier and preserves the code."""
     api = HyundaiCciApiEU(9, 2, "en")
     token = _make_base_token()
     vehicle = _make_base_vehicle()
@@ -291,13 +297,13 @@ def test_base_gspa_get_403_json_meta_raises_auth_error():
     }
     with (
         patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp),
-        pytest.raises(APIError, match="GSPA auth error: 403-000 Blocked"),
+        pytest.raises(AuthenticationError, match="GSPA auth/stamp: 403-000"),
     ):
         api._gspa_get(token, vehicle, "status/vehicles/{carId}/stored-status")
 
 
 def test_base_gspa_get_500_json_meta_raises_api_error():
-    """A >=400 JSON response raises APIError including the resCode."""
+    """A server failure raises ServiceTemporaryUnavailable with its code."""
     api = HyundaiCciApiEU(9, 2, "en")
     token = _make_base_token()
     vehicle = _make_base_vehicle()
@@ -308,7 +314,7 @@ def test_base_gspa_get_500_json_meta_raises_api_error():
     }
     with (
         patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp),
-        pytest.raises(APIError, match="HTTP 500 500-999"),
+        pytest.raises(ServiceTemporaryUnavailable, match="500-999"),
     ):
         api._gspa_get(token, vehicle, "status/vehicles/{carId}/stored-status")
 
@@ -401,3 +407,59 @@ def test_manager_init_does_not_read_cipher_files(monkeypatch):
     assert sorted(reads) == ["hyundai_cipher_params.json"]
     api._get_cipher()  # singleton: no second read
     assert sorted(reads) == ["hyundai_cipher_params.json"]
+
+
+@pytest.mark.parametrize(
+    ("status", "code", "error"),
+    [
+        (429, "429-003", RateLimitingError),
+        (200, "429-004", RateLimitingError),
+        (503, "503-000", ServiceTemporaryUnavailable),
+        (200, "500-999", ServiceTemporaryUnavailable),
+        (403, "403-007", AuthenticationError),
+        (403, "403-001", AccountRestrictedError),
+        (403, "403-012", AccountRestrictedError),
+        (400, "400-002", APIError),
+        (428, "428-999", PolicyRestrictionError),
+    ],
+)
+def test_stored_status_preserves_error_and_safe_diagnostics(
+    status, code, error, caplog
+):
+    api = HyundaiCciApiEU(9, 2, "en")
+    resp = MagicMock(status_code=status, headers={"Retry-After": "120"})
+    resp.json.return_value = {
+        "metaInfo": {"retCode": "F", "resCode": code, "message": "secret-token-test"},
+    }
+    with (
+        caplog.at_level("DEBUG"),
+        patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp),
+        pytest.raises(error) as failure,
+    ):
+        api.get_stored_status(_make_base_token(), _make_base_vehicle())
+    assert code in str(failure.value)
+    assert "secret-token-test" not in str(failure.value) + caplog.text
+    assert f"HTTP {status}" in caplog.text
+    if error is RateLimitingError:
+        assert failure.value.retry_after == 120
+
+
+def test_stored_status_genuine_no_data_remains_none():
+    api = HyundaiCciApiEU(9, 2, "en")
+    resp = MagicMock(status_code=404, headers={})
+    resp.json.return_value = {"metaInfo": {"retCode": "F", "resCode": "404-003"}}
+    with patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp):
+        assert api.get_stored_status(_make_base_token(), _make_base_vehicle()) is None
+
+
+def test_stored_status_non_json_error_has_no_body_preview(caplog):
+    api = HyundaiCciApiEU(9, 2, "en")
+    resp = MagicMock(status_code=503, headers={}, text="secret-token-test")
+    resp.json.side_effect = ValueError("bad JSON")
+    with (
+        caplog.at_level("DEBUG"),
+        patch("hyundai_kia_connect_api.GspaApiEU.requests.get", return_value=resp),
+        pytest.raises(ServiceTemporaryUnavailable) as failure,
+    ):
+        api.get_stored_status(_make_base_token(), _make_base_vehicle())
+    assert "secret-token-test" not in str(failure.value) + caplog.text
