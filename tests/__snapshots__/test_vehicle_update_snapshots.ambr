@@ -3090,7 +3090,7 @@
       'is_locked': True,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-11-04T11:54:14+00:00',
+      'last_updated_at': '2026-11-04T12:54:14+00:00',
       'location': list([
         None,
         None,
@@ -3973,7 +3973,7 @@
       'is_locked': False,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-10-19T09:15:23+00:00',
+      'last_updated_at': '2026-10-19T10:15:23+00:00',
       'location': list([
         None,
         None,
@@ -4301,7 +4301,7 @@
       'is_locked': False,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-12-26T11:34:17+00:00',
+      'last_updated_at': '2026-12-26T12:34:17+00:00',
       'location': list([
         19.934255,
         50.035533,
@@ -4703,7 +4703,7 @@
       'is_locked': True,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-11-02T01:11:33+00:00',
+      'last_updated_at': '2026-11-02T02:11:33+00:00',
       'location': list([
         None,
         None,
@@ -5031,7 +5031,7 @@
       'is_locked': False,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-12-26T11:36:13+00:00',
+      'last_updated_at': '2026-12-26T12:36:13+00:00',
       'location': list([
         19.934255,
         50.035533,
@@ -5484,7 +5484,7 @@
       'is_locked': False,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-12-26T11:30:47+00:00',
+      'last_updated_at': '2026-12-26T12:30:47+00:00',
       'location': list([
         19.934255,
         50.035533,
@@ -5937,7 +5937,7 @@
       'is_locked': False,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-12-26T11:29:15+00:00',
+      'last_updated_at': '2026-12-26T12:29:15+00:00',
       'location': list([
         19.934255,
         50.035533,
@@ -6390,7 +6390,7 @@
       'is_locked': False,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-12-26T11:33:01+00:00',
+      'last_updated_at': '2026-12-26T12:33:01+00:00',
       'location': list([
         19.934255,
         50.035533,
@@ -6843,7 +6843,7 @@
       'is_locked': True,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-11-23T10:51:18+00:00',
+      'last_updated_at': '2026-11-23T11:51:18+00:00',
       'location': list([
         None,
         None,
@@ -7364,7 +7364,7 @@
       'is_locked': False,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-10-17T13:59:25+00:00',
+      'last_updated_at': '2026-10-17T14:59:25+00:00',
       'location': list([
         None,
         None,
@@ -16205,7 +16205,7 @@
       'is_locked': True,
       'key': None,
       'last_service_distance': None,
-      'last_updated_at': '2026-10-19T12:01:58+00:00',
+      'last_updated_at': '2026-10-19T13:01:58+00:00',
       'location': list([
         None,
         None,
