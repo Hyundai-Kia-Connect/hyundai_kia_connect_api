@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from hyundai_kia_connect_api.const import (
     CCI_TOKEN_REFRESH_MARGIN_SECONDS,
@@ -23,6 +24,8 @@ from hyundai_kia_connect_api.exceptions import (
     AuthenticationError,
     AuthenticationRedirectError,
     AuthenticationSigninError,
+    RateLimitingError,
+    ServiceTemporaryUnavailable,
 )
 from hyundai_kia_connect_api.gspa.cipher_keys import compute_x_stamp
 from hyundai_kia_connect_api.GspaApiEU import GspaApiEU, _parse_valet_mode
@@ -1277,3 +1280,35 @@ def test_cached_gspa_data_does_not_read_carinfo():
     ):
         api._update_vehicle_gspa_data(_make_token(), vehicle)
     carinfo.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_token_validation_does_not_report_expiry_for_other_http_errors(status):
+    api = _make_hyundai_api()
+    error = (
+        RateLimitingError
+        if status == 429
+        else ServiceTemporaryUnavailable
+        if status >= 500
+        else APIError
+    )
+    with (
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            return_value=MagicMock(status_code=status, headers={}),
+        ),
+        pytest.raises(error),
+    ):
+        api.test_token(_make_token())
+
+
+def test_token_validation_timeout_is_transient():
+    api = _make_hyundai_api()
+    with (
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            side_effect=requests.Timeout,
+        ),
+        pytest.raises(ServiceTemporaryUnavailable),
+    ):
+        api.test_token(_make_token())

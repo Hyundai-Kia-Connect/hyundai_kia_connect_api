@@ -67,6 +67,7 @@ from .const import (
     PressureUnit,
 )
 from .exceptions import (
+    AccountRestrictedError,
     APIError,
     AuthenticationBlockedError,
     AuthenticationCertificateError,
@@ -79,6 +80,7 @@ from .exceptions import (
     DuplicateRequestError,
     InvalidAPIResponseError,
     NoDataFound,
+    PolicyRestrictionError,
     RateLimitingError,
     RequestTimeoutError,
     ServiceTemporaryUnavailable,
@@ -270,12 +272,15 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         "400-004": (DuplicateRequestError, "GSPA duplicate"),
         "4004": (DuplicateRequestError, "GSPA duplicate"),
         "403": (AuthenticationError, "GSPA auth/stamp"),
+        "403-001": (AccountRestrictedError, "GSPA deactivated user"),
+        "403-012": (AccountRestrictedError, "GSPA deactivated user"),
         "404": (UnsupportedControlError, "GSPA not supported"),
         "401-001": (
             AuthenticationTokenExpiredError,
             "GSPA access token invalid",
         ),
         "408-000": (RequestTimeoutError, "GSPA request timeout"),
+        "428-999": (PolicyRestrictionError, "GSPA forbidden by policy"),
         "429-003": (RateLimitingError, "GSPA hourly request limit"),
         "429-004": (RateLimitingError, "GSPA daily request limit"),
         "409-000": (
@@ -858,10 +863,23 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         )
         try:
             response = requests.get(url, headers=headers, timeout=(5, 30))
-            return bool(response.status_code == 200)
-        except Exception:
-            _LOGGER.debug(f"{DOMAIN} - CCS token freshness check failed")
+        except requests.RequestException as error:
+            raise ServiceTemporaryUnavailable(
+                "CCI token validation request failed"
+            ) from error
+        status = response.status_code
+        if status == 200:
+            return True
+        if status == 401:
             return False
+        self._raise_for_server_error(response, "CCI token validation")
+        if status == 429:
+            limited = RateLimitingError("CCI token validation rate limited (HTTP 429)")
+            retry_after = response.headers.get("Retry-After")
+            if isinstance(retry_after, str) and retry_after.isdecimal():
+                limited.retry_after = int(retry_after)
+            raise limited
+        raise APIError(f"CCI token validation failed: HTTP {status}")
 
     # ------------------------------------------------------------------
     # GSPA X-Stamp computation
@@ -1410,33 +1428,52 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         )
 
         response = requests.get(url, headers=headers, params=params, timeout=(5, 30))
-        if response.status_code == 401:
-            raise AuthenticationError("GSPA: Token expired or invalid")
+        data = self._gspa_response_data(response, endpoint)
+        return data.get("data")
+
+    def _gspa_response_data(
+        self, response: requests.Response, endpoint: str
+    ) -> dict[str, Any]:
+        """Classify response failures without exposing a server-supplied payload."""
+        status = response.status_code
         try:
-            data: dict[str, Any] = response.json()
+            data = response.json()
         except ValueError:
-            raise APIError(
-                f"GSPA error: HTTP {response.status_code} "
-                f"non-JSON body: {response.text[:200]!r}"
-            )
-        meta: dict[str, Any] = data.get("metaInfo", {})
-        res_code = meta.get("resCode", "")
-
-        if response.status_code == 403:
-            raise APIError(f"GSPA auth error: {res_code} {meta.get('message', '')}")
-        if response.status_code >= 400:
-            raise APIError(f"GSPA error: HTTP {response.status_code} {res_code}")
-
-        ret_code = meta.get("retCode")
-
-        if ret_code != "S":
+            data = None
+        if not isinstance(data, dict):
             _LOGGER.debug(
-                f"{DOMAIN} - GSPA GET {endpoint}: {res_code} {meta.get('message', '')}"
+                "%s - GSPA %s: HTTP %s non-JSON body", DOMAIN, endpoint, status
             )
-            return None
-
-        payload: dict[str, Any] | None = data.get("data")
-        return payload
+            if status >= 500 or status == 401:
+                self._raise_gspa_error(status, {})
+            raise APIError(f"GSPA error: HTTP {status} non-JSON body")
+        meta = data.get("metaInfo") or {}
+        code = meta.get("resCode") or data.get("rc") or data.get("code")
+        safe_code = (
+            str(code)
+            if re.fullmatch(r"[0-9]{3,4}(?:-[0-9]{3}[A-Z]?)?", str(code))
+            else "unknown"
+        )
+        if (
+            status >= 400
+            or (meta and meta.get("retCode") != "S")
+            or (not meta and data.get("rc") not in (None, "0000"))
+        ):
+            _LOGGER.debug(
+                "%s - GSPA %s: HTTP %s code=%s", DOMAIN, endpoint, status, safe_code
+            )
+            # Keep the error classification but never forward arbitrary server text.
+            safe_data = {"rc": safe_code}
+            if "update info" in str(meta.get("message", "")).lower():
+                safe_data["msg"] = "no update info"
+            try:
+                self._raise_gspa_error(status, safe_data)
+            except RateLimitingError as error:
+                retry_after = response.headers.get("Retry-After")
+                if isinstance(retry_after, str) and retry_after.isdecimal():
+                    error.retry_after = int(retry_after)
+                raise
+        return data
 
     # ------------------------------------------------------------------
     # GSPA prewakeup (brand-neutral; inherited by both EU CCI brands)
@@ -1462,20 +1499,17 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             response = requests.post(
                 url, headers=headers, json={"action": "prewakeup"}, timeout=(5, 60)
             )
-            if response.status_code == 401:
-                raise AuthenticationError("GSPA: Token expired or invalid")
-            if response.status_code >= 400:
-                raise APIError(
-                    f"GSPA control error: HTTP {response.status_code} - "
-                    f"{response.text[:200]}"
-                )
-            data: dict[str, Any] = response.json()
-            rc = data.get("rc")
-            if rc and rc != "0000":
-                raise APIError(f"GSPA error: rc={rc}, msg={data.get('msg', '')}")
+            data = self._gspa_response_data(
+                response, "remote/vehicles/{carId}/prewakeup"
+            )
             rs: dict[str, Any] = data.get("rs", data)
             return rs
-        except AuthenticationError:
+        except (
+            AuthenticationError,
+            RateLimitingError,
+            PolicyRestrictionError,
+            ServiceTemporaryUnavailable,
+        ):
             raise
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - GSPA prewakeup failed")
@@ -1499,11 +1533,14 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             payload = self._gspa_get(
                 token, vehicle, "status/vehicles/{carId}/stored-status"
             )
-        except AuthenticationError:
-            raise
-        except Exception:
-            _LOGGER.debug(f"{DOMAIN} - GSPA stored-status failed")
+        except NoDataFound:
             return None
+        except (AuthenticationError, APIError):
+            raise
+        except requests.RequestException as error:
+            raise ServiceTemporaryUnavailable(
+                "GSPA stored-status request failed"
+            ) from error
         _LOGGER.debug(f"{DOMAIN} - GSPA stored-status response: {payload}")
         return payload
 
@@ -1516,7 +1553,12 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         """
         try:
             self._gspa_get(token, vehicle, "status/vehicles/{carId}/update-status")
-        except AuthenticationError:
+        except (
+            AuthenticationError,
+            RateLimitingError,
+            PolicyRestrictionError,
+            ServiceTemporaryUnavailable,
+        ):
             raise
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - GSPA update-status request failed")
