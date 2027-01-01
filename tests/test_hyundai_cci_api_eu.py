@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 
 from hyundai_kia_connect_api.const import (
     CCI_TOKEN_REFRESH_MARGIN_SECONDS,
@@ -23,6 +24,9 @@ from hyundai_kia_connect_api.exceptions import (
     AuthenticationError,
     AuthenticationRedirectError,
     AuthenticationSigninError,
+    AuthenticationTokenExpiredError,
+    RateLimitingError,
+    ServiceTemporaryUnavailable,
 )
 from hyundai_kia_connect_api.gspa.cipher_keys import compute_x_stamp
 from hyundai_kia_connect_api.GspaApiEU import GspaApiEU, _parse_valet_mode
@@ -406,21 +410,15 @@ def test_refresh_access_token_uses_cci_refresh():
     assert result.access_token == "Bearer new-ccs-token"
 
 
-def test_refresh_access_token_falls_back_on_failure():
-    """When _refresh_cci_token raises, fall back to full login."""
+def test_refresh_access_token_does_not_fall_back_on_transport_error():
     api = _make_hyundai_api()
-
     with (
-        patch.object(api, "_refresh_cci_token", side_effect=Exception("Network error")),
-        patch.object(
-            api, "login", return_value=_make_token(access_token="Bearer from-login")
-        ) as mock_login,
+        patch.object(api, "_refresh_cci_token", side_effect=requests.Timeout),
+        patch.object(api, "login") as mock_login,
+        pytest.raises(ServiceTemporaryUnavailable),
     ):
-        token = _make_token()
-        result = api.refresh_access_token(token)
-
-    mock_login.assert_called_once_with("user@test.com", "MyPassword123!", "1234")
-    assert result.access_token == "Bearer from-login"
+        api.refresh_access_token(_make_token())
+    mock_login.assert_not_called()
 
 
 def test_refresh_access_token_falls_back_on_missing_cci_tokens():
@@ -831,8 +829,8 @@ def test_refresh_4111_logs_info_not_warning(caplog):
         patch.object(
             api,
             "_refresh_cci_token",
-            side_effect=AuthenticationError(
-                'CCI token refresh failed: HTTP 401 — {"code":"4111"}'
+            side_effect=AuthenticationTokenExpiredError(
+                "CCI token refresh failed: HTTP 401, code=4111"
             ),
         ),
         patch.object(api, "login", return_value=token) as login,
@@ -852,28 +850,18 @@ def test_refresh_4111_logs_info_not_warning(caplog):
     )
 
 
-def test_refresh_failure_warning_includes_response_reason(caplog):
-    """A generic (non-4111) refresh failure logs the server's reason —
-    without it, a ~4h token wall has no visible cause in HA logs (#1338)."""
+def test_unknown_refresh_failure_preserves_reason_without_login():
     api = _make_hyundai_api()
     token = _make_token()
-    body = 'CCI token refresh failed: HTTP 400 — {"code":"4121","message":"expired"}'
     with (
-        patch.object(api, "_refresh_cci_token", side_effect=AuthenticationError(body)),
-        patch.object(api, "login", return_value=token) as login,
-        caplog.at_level(logging.DEBUG),
+        patch.object(
+            api, "_refresh_cci_token", side_effect=APIError("HTTP 400, code=4121")
+        ),
+        patch.object(api, "login") as login,
+        pytest.raises(APIError, match="HTTP 400, code=4121"),
     ):
-        result = api.refresh_access_token(token)
-    assert result is token
-    assert login.called
-    refresh_warnings = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.WARNING and "refresh" in r.message.lower()
-    ]
-    assert len(refresh_warnings) == 1
-    assert "HTTP 400" in refresh_warnings[0].message
-    assert "4121" in refresh_warnings[0].message
+        api.refresh_access_token(token)
+    login.assert_not_called()
 
 
 # ── _update_vehicle_gspa_data() — sw/ota reads on cached path ──
@@ -1277,3 +1265,35 @@ def test_cached_gspa_data_does_not_read_carinfo():
     ):
         api._update_vehicle_gspa_data(_make_token(), vehicle)
     carinfo.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [403, 429, 503])
+def test_token_validation_does_not_report_expiry_for_other_http_errors(status):
+    api = _make_hyundai_api()
+    error = (
+        RateLimitingError
+        if status == 429
+        else ServiceTemporaryUnavailable
+        if status >= 500
+        else APIError
+    )
+    with (
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            return_value=MagicMock(status_code=status, headers={}),
+        ),
+        pytest.raises(error),
+    ):
+        api.test_token(_make_token())
+
+
+def test_token_validation_timeout_is_transient():
+    api = _make_hyundai_api()
+    with (
+        patch(
+            "hyundai_kia_connect_api.GspaApiEU.requests.get",
+            side_effect=requests.Timeout,
+        ),
+        pytest.raises(ServiceTemporaryUnavailable),
+    ):
+        api.test_token(_make_token())

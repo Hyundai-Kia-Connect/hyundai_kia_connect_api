@@ -145,3 +145,35 @@ def test_authorize_server_error_is_not_a_credentials_error(
 
     assert len(wire.paths) == 1
     assert wire.paths[0].endswith("/oauth2/authorize")
+
+
+@pytest.mark.parametrize("code", [9035, 9036, 9037])
+def test_security_rejection_does_not_retry_other_routes_or_login(api, wire, code):
+    from hyundai_kia_connect_api.exceptions import PolicyRestrictionError
+
+    wire.queue(400, {"code": code, "message": "security rejection"})
+    with pytest.raises(PolicyRestrictionError, match=str(code)):
+        api.refresh_access_token(_token())
+    assert wire.paths == [REFRESH_PATH]
+
+
+def test_refresh_rate_limit_no_login(api, wire):
+    from hyundai_kia_connect_api.exceptions import RateLimitingError
+
+    wire.queue(429, {"code": 429}, {"Retry-After": "120"})
+    with pytest.raises(RateLimitingError) as failure:
+        api.refresh_access_token(_token())
+    assert failure.value.retry_after == 120
+    assert wire.paths == [REFRESH_PATH]
+
+
+def test_expired_refresh_jwt_uses_normal_login_directly(api, wire):
+    token = _token()
+    payload = (
+        base64.urlsafe_b64encode(json.dumps({"exp": 1}).encode()).decode().rstrip("=")
+    )
+    token.non_ccs_refresh_token = f"header.{payload}.signature"
+    with patch.object(api, "login", return_value=token) as login:
+        assert api.refresh_access_token(token) is token
+    login.assert_called_once()
+    assert wire.paths == []
