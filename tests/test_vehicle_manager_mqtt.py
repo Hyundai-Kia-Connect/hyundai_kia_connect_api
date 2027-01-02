@@ -865,7 +865,10 @@ def test_stop_during_reconnect_attempt_keeps_push_stopped(monkeypatch, stop_in):
         for t in FakeTransport.instances
         if t.on_disconnect == session._on_push_disconnect
     ]
-    assert built and not any(t.connected for t in built)
+    if stop_in == "token_refresh":
+        assert not built
+    else:
+        assert built and not any(t.connected for t in built)
     assert _QueuedThread.queued == []
     assert _InstantEvent.delays == [5.0]  # the loop ended after the attempt
 
@@ -949,3 +952,59 @@ def test_set_push_callbacks_before_start_wire_session_later(monkeypatch):
     assert vm._push_session is not None
     assert vm._push_session._status_callback is None
     assert vm._push_session._connection_change_callback is None
+
+
+def test_failed_auth_refresh_never_registers_or_connects(monkeypatch):
+    from hyundai_kia_connect_api.exceptions import ServiceTemporaryUnavailable
+
+    vm, session = _reconnect_session(monkeypatch, _ConnackTransport)
+
+    def fail():
+        raise ServiceTemporaryUnavailable("temporary")
+
+    session._refresh_fn = fail
+    session._on_push_disconnect("unexpected (rc=7)")
+    _run_reconnect_loops()
+    assert vm.api.calls == []
+    assert FakeTransport.instances == []
+    assert _InstantEvent.delays == [5.0, 10.0, 20.0, 40.0, 80.0, 160.0, 300.0, 300.0]
+
+
+def test_rotation_during_registration_never_mixes_token_snapshots(monkeypatch):
+    vm = _make_vm()
+    _connected_transport_factory(monkeypatch)
+    old = vm.token
+    observed = []
+
+    def register_client(token):
+        observed.append(token)
+        vm.token = Token(username="u", password="p", device_id="rotated")
+        return vm.api.reg
+
+    def identity(token, vehicle):
+        observed.append(token)
+        vehicle.mqtt_vehicle_id = "testmqtt1"
+        return {}
+
+    vm.api.register_push_client = register_client
+    vm.api.get_push_vehicle_identity = identity
+    assert vm.start_push("careu1") is False
+    assert all(token is old for token in observed)
+    assert FakeTransport.instances == []
+
+
+def test_changed_device_session_rebuilds_once_but_normal_rotation_does_not(monkeypatch):
+    vm, session = _reconnect_session(monkeypatch, _ConnackTransport)
+    vm.token.device_id = "device-1"
+    assert session.ensure_started("careu1")
+    first = session._client
+    vm.token = Token(username="u", password="p", device_id="device-1")
+    session.token_changed()
+    assert not _QueuedThread.queued
+    vm.token = Token(username="u", password="p", device_id="device-2")
+    session.token_changed()
+    session.token_changed()
+    _run_reconnect_loops()
+    assert len(FakeTransport.instances) == 2
+    assert session._client is not first
+    assert session.is_connected

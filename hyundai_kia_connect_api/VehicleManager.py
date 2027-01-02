@@ -3,8 +3,11 @@
 import datetime as dt
 import logging
 import re
+import threading
 from collections.abc import Callable
+from copy import copy
 from datetime import timedelta
+from time import monotonic
 from typing import Any
 
 from .ApiImpl import (
@@ -39,7 +42,13 @@ from .const import (
     VALET_MODE_ACTION,
     VEHICLE_LOCK_ACTION,
 )
-from .exceptions import APIError, AuthenticationError, AuthenticationOTPRequired
+from .exceptions import (
+    APIError,
+    AuthenticationError,
+    AuthenticationOTPRequired,
+    PolicyRestrictionError,
+    RateLimitingError,
+)
 from .GenesisCciApiEU import GenesisCciApiEU
 from .HyundaiBlueLinkApiBR import HyundaiBlueLinkApiBR
 from .HyundaiBlueLinkApiUSA import HyundaiBlueLinkApiUSA
@@ -90,6 +99,8 @@ class VehicleManager:
             self.region, self.brand, self.language
         )
 
+        self._refresh_lock = threading.Lock()
+        self._refresh_failure: tuple[Token | None, float, Exception] | None = None
         self.token: Token | None = token
         self.vehicles: dict[str, Vehicle] = {}
         self.otp_request: OTPRequest | None = None
@@ -234,6 +245,30 @@ class VehicleManager:
         )
 
     def check_and_refresh_token(self) -> bool:
+        """Refresh once per manager even when poll and push reconnect overlap."""
+        with self._refresh_lock:
+            if self._refresh_failure is not None:
+                failed_token, retry_at, error = self._refresh_failure
+                if failed_token is self.token and monotonic() < retry_at:
+                    raise copy(error)
+            try:
+                refreshed = self._check_and_refresh_token()
+            except Exception as error:
+                delay = 60.0
+                if isinstance(error, PolicyRestrictionError):
+                    delay = float("inf")
+                elif isinstance(error, RateLimitingError):
+                    delay = max(
+                        60, error.retry_after if error.retry_after is not None else 7200
+                    )
+                self._refresh_failure = (self.token, monotonic() + delay, copy(error))
+                raise
+            self._refresh_failure = None
+        if refreshed and self._push_session is not None:
+            self._push_session.token_changed()
+        return refreshed
+
+    def _check_and_refresh_token(self) -> bool:
         if self.token is None:
             if self.login() is True:
                 if len(self.vehicles) == 0:
@@ -256,7 +291,11 @@ class VehicleManager:
             else:
                 token_expired = valid_until - grace_period <= now_utc
         if token_expired or self.api.test_token(self.token) is False:
-            _LOGGER.debug(f"{DOMAIN} - Refresh token expired")
+            _LOGGER.debug(
+                "%s - Token refresh required (%s)",
+                DOMAIN,
+                "expiry" if token_expired else "validation rejected",
+            )
             try:
                 result = self.api.refresh_access_token(
                     self.token,

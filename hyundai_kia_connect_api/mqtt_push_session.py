@@ -13,6 +13,7 @@ from typing import Any
 
 from . import const
 from .const import DOMAIN
+from .exceptions import PolicyRestrictionError, RateLimitingError
 from .mqtt_client import MqttTransport
 from .mqtt_service_hub import TOPIC_PREFIX_VSS
 from .Token import Token
@@ -45,11 +46,12 @@ class MqttPushSession:
         self._get_vehicle = get_vehicle
         self._vehicles = vehicles
         self._client: Any = None
+        self._client_token: Token | None = None
         self._vehicle_ids: set[str] = set()
         self._status_callback: Callable[[str, str], None] | None = None
         self._connection_change_callback: Callable[[bool], None] | None = None
         self._reconnect_cancel: threading.Event | None = None
-        self._reconnect_lock = threading.Lock()
+        self._reconnect_lock = threading.RLock()
         # True while a reconnect attempt rebuilds the transport.
         self._reconnecting = False
         # Set by the transport's connect and disconnect callbacks.
@@ -79,10 +81,20 @@ class MqttPushSession:
         registration); ``APIError`` propagates and transport failures
         surface through the callbacks.
         """
+        with self._reconnect_lock:
+            return self._ensure_started(vehicle_id)
+
+    def _ensure_started(self, vehicle_id: str) -> bool:
         token = self._get_token()
         vehicle = self._get_vehicle(vehicle_id)
         if self._client is not None:
-            if not self._register_new_vehicle(vehicle, token):
+            if self._identity_changed(token):
+                self.token_changed()
+                return False
+            if (
+                not self._register_new_vehicle(vehicle, token)
+                or self._get_token() is not token
+            ):
                 return False
             self._vehicle_ids.add(vehicle_id)
             if self._client.is_connected:
@@ -99,7 +111,10 @@ class MqttPushSession:
             return False
         creds = self._api.get_push_credentials(token)
 
-        if not self._register_new_vehicle(vehicle, token):
+        if (
+            not self._register_new_vehicle(vehicle, token)
+            or self._get_token() is not token
+        ):
             return False
         self._vehicle_ids.add(vehicle_id)
 
@@ -119,12 +134,14 @@ class MqttPushSession:
             client.set_on_connection_change(self._connection_change_callback)
         # Set before connect(): the CONNACK callback can arrive first (1332).
         self._client = client
+        self._client_token = token
         try:
             client.connect()
         except (ValueError, OSError):
             # Programming-level failure — propagate, do not retry;
             # roll the vehicle id and the transport back.
             self._client = None
+            self._client_token = None
             self._vehicle_ids.discard(vehicle_id)
             raise
         if client.is_connected:
@@ -133,13 +150,13 @@ class MqttPushSession:
 
     def _register_new_vehicle(self, vehicle: Vehicle, token: Token) -> bool:
         """Run the per-vehicle registration steps of the push contract."""
-        self._api.get_push_vehicle_identity(self._get_token(), vehicle)
+        self._api.get_push_vehicle_identity(token, vehicle)
         if not vehicle.mqtt_vehicle_id:
             _LOGGER.warning(
                 f"{DOMAIN} - Push identity missing vehicle id for {vehicle.id}"
             )
             return False
-        registered = self._api.register_push_vehicle(self._get_token(), vehicle)
+        registered = self._api.register_push_vehicle(token, vehicle)
         if registered is None:
             _LOGGER.warning(
                 f"{DOMAIN} - Push protocol registration failed for {vehicle.id}"
@@ -154,7 +171,9 @@ class MqttPushSession:
         """
         assert self._client is not None
         vehicle = self._get_vehicle(vehicle_id)
-        topics = self._api.get_push_topics(self._get_token(), vehicle)
+        topics = self._api.get_push_topics(
+            self._client_token or self._get_token(), vehicle
+        )
         if topics:
             # vss is delivered at QoS 1, the rest at QoS 0 (1332 live data)
             pairs = [
@@ -216,6 +235,24 @@ class MqttPushSession:
                 return vehicle_id
         return None
 
+    def _identity_changed(self, token: Token) -> bool:
+        return (
+            self._client_token is not None
+            and self._client_token.device_id != token.device_id
+        )
+
+    def token_changed(self) -> None:
+        """Schedule a single rebuild when a full login changes device identity."""
+        if self._client is None or not self._identity_changed(self._get_token()):
+            return
+        if (
+            self._reconnecting
+            or self._reconnect_cancel is not None
+            and not self._reconnect_cancel.is_set()
+        ):
+            return
+        self._on_push_disconnect("session identity changed")
+
     def stop(self) -> None:
         """Disconnect push and reset orchestration state."""
         if self._reconnect_cancel:
@@ -229,6 +266,7 @@ class MqttPushSession:
             except Exception:
                 _LOGGER.debug("Push disconnect failed (already disconnected)")
             self._client = None
+        self._client_token = None
         self._vehicle_ids.clear()
 
     def _on_push_disconnect(self, reason: str) -> None:
@@ -267,32 +305,47 @@ class MqttPushSession:
                 # One owner per rebuild: the lock keeps a superseded
                 # thread from dropping a client the newer thread built,
                 # and a dead transport is disconnected here, not leaked.
+                next_delay = min(delay * 2, const.MQTT_PUSH_RECONNECT_MAX_DELAY)
                 with self._reconnect_lock:
                     if cancel_event.is_set():
                         return
                     ok = False
                     self._reconnecting = True
                     try:
-                        try:
-                            self._refresh_fn()
-                        except Exception as token_ex:
-                            _LOGGER.warning(
-                                f"{DOMAIN} - Push reconnect token refresh failed: "
-                                f"{token_ex}"
-                            )
-                        # Keep a live transport: only the vehicles that failed
-                        # to register are retried on it.
-                        if not self.is_connected:
+                        self._refresh_fn()
+                        if cancel_event.is_set():
+                            return
+                        # Keep a live transport for retries of just the failed vehicles,
+                        # unless a full login changed the registered identity.
+                        if not self.is_connected or self._identity_changed(
+                            self._get_token()
+                        ):
                             self._cleanup_client()
                             self._connect_settled.clear()
                             pending = vehicle_ids
                         pending = [v for v in pending if not self.ensure_started(v)]
                         ok = not pending
-                        # connect() is async: is_connected turns True on CONNACK.
                         if ok and not self.is_connected and not cancel_event.is_set():
                             self._connect_settled.wait(const.MQTT_PUSH_CONNECT_TIMEOUT)
+                    except PolicyRestrictionError:
+                        _LOGGER.warning(
+                            "%s - Push reconnect suspended by policy restriction",
+                            DOMAIN,
+                        )
+                        self._cleanup_client()
+                        return
+                    except RateLimitingError as error:
+                        _LOGGER.warning("%s - Push reconnect rate limited", DOMAIN)
+                        next_delay = max(
+                            next_delay,
+                            error.retry_after
+                            if error.retry_after is not None
+                            else 7200,
+                        )
                     except Exception as ex:
-                        _LOGGER.warning(f"{DOMAIN} - Push reconnect failed: {ex}")
+                        _LOGGER.warning(
+                            "%s - Push reconnect failed (%s)", DOMAIN, type(ex).__name__
+                        )
                     finally:
                         # Cancelled by stop(), which clears _reconnect_cancel:
                         # undo what this attempt rebuilt.
@@ -301,9 +354,11 @@ class MqttPushSession:
                         self._reconnecting = False
                     # Judged after the flag drops: a later drop starts a new loop.
                     if ok and self.is_connected:
+                        if self._reconnect_cancel is cancel_event:
+                            self._reconnect_cancel = None
                         _LOGGER.debug(f"{DOMAIN} - Push reconnected")
                         return
-                delay = min(delay * 2, const.MQTT_PUSH_RECONNECT_MAX_DELAY)
+                delay = next_delay
             _LOGGER.debug(f"{DOMAIN} - Push reconnect cancelled")
 
         threading.Thread(
@@ -317,3 +372,4 @@ class MqttPushSession:
             except Exception:
                 _LOGGER.debug("Push disconnect during cleanup failed (already down)")
             self._client = None
+        self._client_token = None

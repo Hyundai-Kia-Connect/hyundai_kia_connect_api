@@ -22,9 +22,6 @@ from .ApiImplType1 import (
     _retry_on_device_id_error,
 )
 from .cci_auth import CciAuthMixin
-from .cci_fingerprint import (
-    is_gate_rejection,
-)
 from .const import (
     BRAND_GENESIS,
     BRAND_HYUNDAI,
@@ -47,7 +44,6 @@ from .exceptions import (
     AuthenticationSigninError,
     ConsentRequiredError,
     DeviceIDError,
-    ServiceTemporaryUnavailable,
 )
 from .Token import Token
 from .utils import (
@@ -364,33 +360,15 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         }
 
     def refresh_access_token(self, token: Token) -> Token:
-        """Refresh access token using the stored CCI token set.
-
-        POST /auth/v2/token-refresh with the full token set, then re-exchange
-        the CCS token. Falls back to full login if the refresh fails,
-        except on a server error (5xx), which is raised.
-        """
-        if getattr(token, "cci_access_token", None) or getattr(
-            token, "non_ccs_token", None
-        ):
-            try:
-                return self._refresh_cci_token(token)
-            except ServiceTemporaryUnavailable:
-                raise
-            except Exception as ex:
-                _LOGGER.warning(
-                    f"CCI token refresh failed ({ex}), falling back to full login"
-                )
-        return self.login(token.username, token.password, token.pin)
+        return self._refresh_cci_session(token, self._refresh_cci_token, self.login)
 
     def _refresh_cci_token(self, token: Token) -> Token:
         """Refresh the CCI token set and re-exchange the CCS token.
 
         POST /auth/v2/token-refresh with the full CCI token set, signed with
         X-Fingerprint over the exact body bytes (the refresh is on the same
-        fingerprint gate as the exchange, live 2026-10-14); the legacy
-        domain/api route runs as fallback. Returns a new Token with updated
-        CCI + CCS fields.
+        fingerprint gate as the exchange); a signed rejection is not retried
+        via the legacy route.
         """
         device_id = token.device_id or ""
         body = {
@@ -411,31 +389,7 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             headers=headers,
             timeout=(5, 30),
         )
-        if resp.status_code != 200 and is_gate_rejection(resp.status_code, resp.text):
-            _LOGGER.error(
-                f"{DOMAIN} - Fingerprint gate rejected the signed token "
-                f"refresh (HTTP {resp.status_code}); fell back to the legacy "
-                "route. This fallback is transitional - report this log so "
-                "the fallback can be removed"
-            )
-            headers = self._get_cci_headers(
-                device_id,
-                cci_access_token=token.cci_access_token,
-                non_ccs_token=token.non_ccs_token,
-                exchangeable_token=token.exchangeable_token,
-                content_type="application/json",
-            )
-            resp = requests.post(
-                f"{self.CCI_DOMAIN_API_URL}v2/auth/token-refresh",
-                headers=headers,
-                json=body,
-                timeout=(5, 30),
-            )
-        self._raise_for_server_error(resp, "CCI token refresh")
-        if resp.status_code != 200:
-            raise AuthenticationError(
-                f"CCI token refresh failed: HTTP {resp.status_code} — {resp.text[:200]}"
-            )
+        self._raise_for_cci_refresh_error(resp)
         data = resp.json()
         cci_access_token = data.get("accessToken", token.cci_access_token or "")
         cci_refresh_token = data.get("refreshToken", token.refresh_token or "")
