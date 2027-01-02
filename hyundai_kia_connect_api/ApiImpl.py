@@ -601,6 +601,12 @@ class ApiImpl:
             "force_refresh_vehicle_state is not implemented for this region"
         )
 
+    def update_vehicle_location(self, token: Token, vehicle: Vehicle) -> bool:
+        """Actively refresh GPS; return False if no new fix is available."""
+        raise NotImplementedError(
+            "update_vehicle_location is not implemented for this region"
+        )
+
     def update_geocoded_location(
         self,
         token: Token,

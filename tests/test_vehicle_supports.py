@@ -73,6 +73,7 @@ def test_vehicle_supports_not_shared_between_vehicles():
                 window_control=True,
                 valet_mode=True,
                 svm=True,
+                location_refresh=True,
                 mqtt_push=None,
                 sw_update_info=True,
             ),

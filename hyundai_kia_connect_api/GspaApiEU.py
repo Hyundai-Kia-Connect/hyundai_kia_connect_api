@@ -15,6 +15,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import math
 import re
 import uuid
 from time import sleep, time
@@ -1389,6 +1390,26 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
     # GSPA GET helper
     # ------------------------------------------------------------------
 
+    def _gspa_get_response(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        endpoint: str,
+        params: dict[str, Any] | None = None,
+        timeout: tuple[float, float] = (5, 30),
+    ) -> requests.Response:
+        self._validate_ccs_token(token)
+        car_id = vehicle.id
+        url = self.CCSP_API_URL + f"/gspa/v1/{endpoint.format(carId=car_id)}"
+        headers = self._get_authenticated_headers(
+            token, vehicle.ccu_ccs2_protocol_support or 0
+        )
+
+        response = requests.get(url, headers=headers, params=params, timeout=timeout)
+        if response.status_code == 401:
+            raise AuthenticationError("GSPA: Token expired or invalid")
+        return response
+
     def _gspa_get(
         self,
         token: Token,
@@ -1402,16 +1423,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         Response envelope: {"data": {...}, "metaInfo": {"retCode": "S", "resCode": "200-000"}}
         Returns the data (domain payload) dict, or None on business errors.
         """
-        self._validate_ccs_token(token)
-        car_id = vehicle.id
-        url = self.CCSP_API_URL + f"/gspa/v1/{endpoint.format(carId=car_id)}"
-        headers = self._get_authenticated_headers(
-            token, vehicle.ccu_ccs2_protocol_support or 0
-        )
-
-        response = requests.get(url, headers=headers, params=params, timeout=(5, 30))
-        if response.status_code == 401:
-            raise AuthenticationError("GSPA: Token expired or invalid")
+        response = self._gspa_get_response(token, vehicle, endpoint, params)
         try:
             data: dict[str, Any] = response.json()
         except ValueError:
@@ -1643,6 +1655,95 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             _LOGGER.debug(f"{DOMAIN} - GSPA location stored-status failed")
             return None
 
+    def _parse_location_response(
+        self, response: requests.Response
+    ) -> dict[str, Any] | None:
+        if response.status_code == 429:
+            raise RateLimitingError("GSPA location request rate limited")
+        try:
+            data = response.json()
+        except ValueError:
+            raise InvalidAPIResponseError(
+                "GSPA location response is not JSON"
+            ) from None
+        if not isinstance(data, dict) or not isinstance(data.get("metaInfo"), dict):
+            raise InvalidAPIResponseError("GSPA location response has no metaInfo")
+        meta = data["metaInfo"]
+        if response.status_code >= 400 or meta.get("retCode") != "S":
+            res_code = meta.get("resCode", "")
+            # 403-006 is a location-specific duplicate in the live capture.
+            if res_code in ("403-006", "400-004"):
+                raise DuplicateRequestError("GSPA location request duplicated")
+            if response.status_code == 403 or str(res_code).startswith("403"):
+                raise AuthenticationError("GSPA location request rejected")
+            if str(res_code).startswith("429"):
+                raise RateLimitingError("GSPA location request rate limited")
+            # Reuse the common mapping without including server payload or VIN.
+            self._raise_gspa_error(
+                response.status_code, {"metaInfo": {"resCode": res_code}}
+            )
+        payload = data.get("data")
+        return payload if isinstance(payload, dict) else None
+
+    def update_vehicle_location(self, token: Token, vehicle: Vehicle) -> bool:
+        """Wake the vehicle for GPS only; the poll time is the untrusted car clock."""
+        started = dt.datetime.now(dt.UTC)
+        try:
+            response = self._gspa_get_response(
+                token,
+                vehicle,
+                "location/vehicles/{carId}/update-status",
+                timeout=(5, 145),
+            )
+            data = self._parse_location_response(response)
+        except DuplicateRequestError:
+            return False
+        except requests.exceptions.Timeout as err:
+            raise RequestTimeoutError("GSPA location request timed out") from err
+        except requests.exceptions.RequestException as err:
+            raise APIError("GSPA location request failed") from err
+
+        if data is None:
+            return False
+        coord = data.get("coord")
+        speed = data.get("speed")
+        if not isinstance(coord, dict) or not isinstance(speed, dict):
+            return False
+        latitude = float_or_none(coord.get("lat"))
+        longitude = float_or_none(coord.get("lon"))
+        speed_value = float_or_none(speed.get("value"))
+        # 511 (0x1FF) is the recorded no-fix sentinel.
+        if (
+            latitude is None
+            or not -90 <= latitude <= 90
+            or longitude is None
+            or not -180 <= longitude <= 180
+            or speed_value is None
+            or not math.isfinite(speed_value)
+            or not 0 <= speed_value < 511
+        ):
+            return False
+        if (
+            vehicle._location_poll_started_at is not None
+            and started < vehicle._location_poll_started_at
+        ):
+            return False
+        vehicle.location = (latitude, longitude, None)
+        vehicle._location_poll_started_at = started
+        vehicle.location_last_received_at = dt.datetime.now(dt.UTC)
+        return True
+
+    @staticmethod
+    def _can_apply_cached_location(vehicle: Vehicle, stamp: dt.datetime) -> bool:
+        """After a live poll, reject cached fixes that cannot be newer."""
+        started = vehicle._location_poll_started_at
+        if started is None:
+            return True
+        if stamp.tzinfo is None or not started <= stamp <= dt.datetime.now(dt.UTC):
+            return False
+        previous = vehicle.location_last_updated_at
+        return previous is None or previous.tzinfo is None or stamp >= previous
+
     def _update_vehicle_gspa_location(self, token: Token, vehicle: Vehicle) -> None:
         """Populate vehicle.location from the GSPA location stored-status.
 
@@ -1671,7 +1772,8 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
         if latitude is None or longitude is None or location_time is None:
             _LOGGER.debug(f"{DOMAIN} - GSPA location stored-status: no usable position")
             return
-        vehicle.location = (latitude, longitude, location_time)
+        if self._can_apply_cached_location(vehicle, location_time):
+            vehicle.location = (latitude, longitude, location_time)
 
     # ------------------------------------------------------------------
     # Force refresh
@@ -2660,12 +2762,13 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
                     second=int(get_child_value(timestamp, "Sec")),
                     tzinfo=self.data_timezone,
                 )
-            vehicle.location = (
-                get_child_value(state, "Location.GeoCoord.Latitude"),
-                get_child_value(state, "Location.GeoCoord.Longitude"),
-                location_last_updated_at,
-            )
-            vehicle._location_last_set_time = location_last_updated_at
+            if self._can_apply_cached_location(vehicle, location_last_updated_at):
+                vehicle.location = (
+                    get_child_value(state, "Location.GeoCoord.Latitude"),
+                    get_child_value(state, "Location.GeoCoord.Longitude"),
+                    location_last_updated_at,
+                )
+                vehicle._location_last_set_time = location_last_updated_at
 
         # R1 field gaps: drive_mode, oil_level_warning_is_on,
         # battery_auxiliary_fail_warning_is_on (mirror ApiImplType1).

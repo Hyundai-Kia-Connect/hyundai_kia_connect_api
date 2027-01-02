@@ -75,6 +75,7 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
         for vehicle in vehicles:
             vehicle.supports.window_control = True
             vehicle.supports.svm = True
+            vehicle.supports.location_refresh = True
             # MQTT push registered per broker on the Service Hub.
         return vehicles
 
