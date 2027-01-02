@@ -117,16 +117,19 @@ def test_gspa_unknown_outside_temp_unit_degrades():
 
 
 def test_gspa_non_numeric_battery_fields_degrade():
-    vehicle = Vehicle(id="test-id")
+    vehicle = Vehicle(id="test-id", ev_battery_chiller_rpm=1200)
     state = _ccs2_state()
     state["Green"]["BatteryManagement"]["BatteryPackVoltage"] = "PWR"
+    state["Green"]["BatteryManagement"]["ChillerRPM"] = "OFF"
     state["Green"]["BatteryManagement"]["Temperature"]["Min"]["Raw"] = "cold"
     state["Green"]["Electric"]["SmartGrid"]["RealTimePower"] = "PWR"
 
     _gspa_api()._update_vehicle_properties_ccs2(vehicle, state)
 
     assert vehicle.ev_battery_pack_voltage is None
+    assert vehicle.ev_battery_chiller_rpm is None
     assert vehicle.ev_battery_temperature_min is None
+    assert vehicle.ev_battery_temperature_max == 30
     assert vehicle.ev_charging_power is None
 
 
