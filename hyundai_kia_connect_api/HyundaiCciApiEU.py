@@ -126,13 +126,13 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
 
     def _update_vehicle_driving_history(
         self, vehicle: Vehicle, state: dict[str, Any]
-    ) -> None:
+    ) -> list[DailyDrivingStats]:
         """Parse 30-day driving history into power_consumption_30d and daily_stats."""
         # Filter for the summary period (drivingPeriod == 0) which contains
         # total power consumption and calculative odometer.
         driving_info_list = state.get("drivingInfo", [])
         if not driving_info_list:
-            return
+            return []
 
         for item in driving_info_list:
             if not isinstance(item, dict):
@@ -149,8 +149,8 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
                 break
 
         detail_list = state.get("drivingInfoDetail", [])
+        daily_stats: list[DailyDrivingStats] = []
         if detail_list:
-            daily_stats = []
             for day in detail_list:
                 if not isinstance(day, dict):
                     continue
@@ -177,6 +177,7 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
                     continue
             if daily_stats:
                 vehicle.daily_stats = daily_stats
+        return daily_stats
 
     # ------------------------------------------------------------------
     # DTC breakdowns (GSPA, read-only)
@@ -252,6 +253,7 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
 
     def _update_vehicle_extras(self, token: Token, vehicle: Vehicle) -> None:
         """Driving info, history and GSPA reads that follow a stored-status update."""
+        gspa_daily_stats: list[DailyDrivingStats] | None = None
         if vehicle.engine_type in (ENGINE_TYPES.EV, ENGINE_TYPES.PHEV):
             try:
                 state = self._get_driving_info(token, vehicle)
@@ -262,15 +264,22 @@ class HyundaiCciApiEU(MqttServiceHubMixin, GspaApiEU):
             try:
                 history = self._get_driving_history(token, vehicle)
                 if history and isinstance(history, dict):
-                    self._update_vehicle_driving_history(vehicle, history)
+                    gspa_daily_stats = self._update_vehicle_driving_history(
+                        vehicle, history
+                    )
             except Exception:
                 _LOGGER.debug(f"{DOMAIN} - Driving history fetch failed")
 
-        self._update_vehicle_gspa_data(token, vehicle)
+        self._update_vehicle_gspa_data(token, vehicle, gspa_daily_stats)
 
-    def _update_vehicle_gspa_data(self, token: Token, vehicle: Vehicle) -> None:
+    def _update_vehicle_gspa_data(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        gspa_daily_stats: list[DailyDrivingStats] | None = None,
+    ) -> None:
         # Breakdowns are Hyundai CCI-specific; Kia has no live fixture yet.
-        super()._update_vehicle_gspa_data(token, vehicle)
+        super()._update_vehicle_gspa_data(token, vehicle, gspa_daily_stats)
         try:
             bd = self.get_breakdowns(token, vehicle)
             if bd and isinstance(bd, dict):

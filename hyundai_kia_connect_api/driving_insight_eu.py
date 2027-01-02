@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import datetime as dt
 import logging
+import math
 from typing import TYPE_CHECKING, Any
 
 import requests
@@ -30,6 +31,7 @@ from .const import (
 )
 from .utils import float_or_none, parse_datetime
 from .Vehicle import (
+    DailyDrivingStats,
     DayTripCounts,
     DayTripInfo,
     MonthTripInfo,
@@ -77,6 +79,51 @@ def _di_trip(entry: dict[str, Any]) -> TripInfo:
         max_speed=entry.get("maxSpeed"),
         end_hhmmss=_hhmmss(ign_off),
     )
+
+
+def _di_nonnegative_number(value: Any) -> float | None:
+    number = float_or_none(value)
+    return (
+        number if number is not None and math.isfinite(number) and number >= 0 else None
+    )
+
+
+def _di_energy_wh(value: Any) -> float | None:
+    kwh = _di_nonnegative_number(value)
+    return _di_nonnegative_number(kwh * 1000) if kwh is not None else None
+
+
+def _merge_di_daily_stats(
+    di_rows: list[DailyDrivingStats],
+    gspa_rows: list[DailyDrivingStats],
+    cached_rows: list[DailyDrivingStats],
+) -> list[DailyDrivingStats]:
+    """Prefer the complete GSPA row; use DI for dates with no GSPA row."""
+    fresh = {row.date.date(): row for row in gspa_rows if row.date is not None}
+    cached_gspa = {
+        row.date.date(): row
+        for row in cached_rows
+        if row.date is not None
+        and any(
+            value is not None
+            for value in (
+                row.engine_consumption,
+                row.climate_consumption,
+                row.onboard_electronics_consumption,
+                row.battery_care_consumption,
+            )
+        )
+    }
+    if not di_rows:
+        return list((cached_gspa | fresh).values())
+    merged = dict(fresh)
+    for row in di_rows:
+        if row.date is not None:
+            day = row.date.date()
+            # Until the two sources are compared live, never mix the fields.
+            if day not in fresh:
+                merged[day] = cached_gspa.get(day, row)
+    return list(merged.values())
 
 
 class DrivingInsightMixin:
@@ -154,26 +201,33 @@ class DrivingInsightMixin:
             "Accept-Language": self.LANGUAGE or "en",
         }
         url = f"{self.DI_BASE_URL}{path}"
+        endpoint = path.partition("?")[0]
+        if vehicle.VIN:
+            endpoint = endpoint.replace(vehicle.VIN, "{vin}")
         try:
             resp = requests.get(url, headers=headers, timeout=(5, 30))
         except requests.RequestException:
-            _LOGGER.debug(f"{DOMAIN} - DI request failed: {path}")
+            _LOGGER.debug(f"{DOMAIN} - DI request failed: {endpoint}")
             return None
         try:
             body = resp.json()
         except ValueError:
-            _LOGGER.debug(f"{DOMAIN} - DI non-JSON response: {path}")
+            _LOGGER.debug(f"{DOMAIN} - DI non-JSON response: {endpoint}")
             return None
         if resp.status_code != 200 or body.get("status") != "success":
             _LOGGER.debug(
-                f"{DOMAIN} - DI read unavailable: {path} HTTP "
-                f"{resp.status_code} {str(body.get('resultMessage'))[:120]}"
+                f"{DOMAIN} - DI read unavailable: {endpoint} HTTP {resp.status_code}"
             )
             return None
         data = body.get("data")
         return data if isinstance(data, dict) else None
 
-    def _update_di_data(self, token: Token, vehicle: Vehicle) -> None:
+    def _update_di_data(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        gspa_daily_stats: list[DailyDrivingStats] | None = None,
+    ) -> None:
         """DI reads that follow a cached update; gated by the brand flags.
 
         The feature list is read once per cycle and cached on the
@@ -194,6 +248,12 @@ class DrivingInsightMixin:
             self._update_di_trips(token, vehicle)
         except Exception:
             _LOGGER.debug(f"{DOMAIN} - DI trips update failed")
+        try:
+            self._update_di_ev_stats(token, vehicle, gspa_daily_stats=gspa_daily_stats)
+        except Exception as error:
+            _LOGGER.warning(
+                "%s - DI ev-stats update failed (%s)", DOMAIN, type(error).__name__
+            )
 
     def get_di_vehicle_info(self, token: Token, vehicle: Vehicle) -> None:
         """GET /vehicle/{vin}; caches supportedFeatures on the vehicle."""
@@ -340,3 +400,87 @@ class DrivingInsightMixin:
             ),
             trip_list=[_di_trip(entry) for entry in trips if isinstance(entry, dict)],
         )
+
+    def _update_di_ev_stats(
+        self,
+        token: Token,
+        vehicle: Vehicle,
+        *,
+        gspa_daily_stats: list[DailyDrivingStats] | None = None,
+    ) -> None:
+        """Convert DI energy from kWh to Wh without changing lifetime counters."""
+        vehicle.energy_consumed_30d = None
+        vehicle.energy_regenerated_30d = None
+        features = vehicle.driving_insight_supported_features or []
+        if DRIVING_INSIGHT_FEATURE.EV_ENERGY_USAGE not in features:
+            return
+        data = self._di_request(
+            token, vehicle, f"/drive-history/ev-stats?vin={vehicle.VIN}"
+        )
+        if not data:
+            _LOGGER.warning("%s - DI ev-stats unavailable", DOMAIN)
+            return
+        totals = data.get("evStatistics")
+        if isinstance(totals, dict):
+            consumed_wh = _di_energy_wh(totals.get("totalPowerConsumption"))
+            regen_wh = _di_energy_wh(totals.get("totalRegenPower"))
+            vehicle.energy_consumed_30d = (
+                round(consumed_wh, 1) if consumed_wh is not None else None
+            )
+            vehicle.energy_regenerated_30d = (
+                round(regen_wh, 1) if regen_wh is not None else None
+            )
+        rows = data.get("evDrivingInfoList")
+        if not isinstance(rows, list):
+            return
+        daily_stats: list[DailyDrivingStats] = []
+        missing_date = invalid_date = 0
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            raw_date = row.get("date")
+            if not isinstance(raw_date, str) or not raw_date:
+                missing_date += 1
+                continue
+            if len(raw_date) != 8 or not raw_date.isdecimal():
+                invalid_date += 1
+                continue
+            try:
+                parsed_date = dt.datetime.strptime(raw_date, "%Y%m%d").replace(
+                    tzinfo=self.data_timezone
+                )
+            except ValueError:
+                invalid_date += 1
+                continue
+            consumed_wh = _di_energy_wh(row.get("powerConsumption"))
+            regenerated_wh = _di_energy_wh(row.get("regenPower"))
+            mileage = _di_nonnegative_number(row.get("avrMileage"))
+            distance = (
+                _di_nonnegative_number(consumed_wh / 1000 * mileage)
+                if consumed_wh is not None and mileage is not None
+                else None
+            )
+            daily_stats.append(
+                DailyDrivingStats(
+                    date=parsed_date,
+                    total_consumed=round(consumed_wh)
+                    if consumed_wh is not None
+                    else None,
+                    regenerated_energy=round(regenerated_wh)
+                    if regenerated_wh is not None
+                    else None,
+                    distance=round(distance, 1) if distance is not None else None,
+                    distance_unit=DISTANCE_UNITS[1],
+                )
+            )
+        if missing_date or invalid_date:
+            _LOGGER.warning(
+                "%s - DI ev-stats skipped rows: %d missing date, %d invalid date",
+                DOMAIN,
+                missing_date,
+                invalid_date,
+            )
+        if daily_stats or not rows:
+            vehicle.daily_stats = _merge_di_daily_stats(
+                daily_stats, gspa_daily_stats or [], vehicle.daily_stats
+            )

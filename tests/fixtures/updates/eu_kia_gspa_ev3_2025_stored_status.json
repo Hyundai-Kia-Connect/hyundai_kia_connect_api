@@ -771,6 +771,9 @@
                     "resCode": "200-000"
                 }
             }
+        },
+        "GET /v0100/drive-history/ev-stats": {
+            "body": "$fixture:updates/responses/eu_kia_gspa_di_ev_stats_ev3.json"
         }
     }
 }
