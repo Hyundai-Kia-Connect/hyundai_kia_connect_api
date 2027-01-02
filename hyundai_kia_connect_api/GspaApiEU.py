@@ -1786,8 +1786,10 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
             minutes = int((offset - hours) * 60)
             vehicle.timezone = dt.timezone(dt.timedelta(hours=hours, minutes=minutes))
         if get_child_value(state, "Date"):
-            vehicle.last_updated_at = parse_datetime(
-                get_child_value(state, "Date"), vehicle.timezone
+            # CCS2 Date is UTC; Offset only indicates the vehicle's timezone.
+            date = parse_datetime(get_child_value(state, "Date"), dt.UTC)
+            vehicle.last_updated_at = (
+                date.astimezone(vehicle.timezone) if date else None
             )
         else:
             vehicle.last_updated_at = dt.datetime.now(self.data_timezone)
