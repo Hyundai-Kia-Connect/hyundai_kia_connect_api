@@ -2533,7 +2533,7 @@ class GspaApiEU(DrivingInsightMixin, SwUpdatePortalMixin, CciAuthMixin, ApiImpl)
 
         chiller_rpm = get_child_value(state, "Green.BatteryManagement.ChillerRPM")
         if chiller_rpm is not None:
-            vehicle.ev_battery_chiller_rpm = int(chiller_rpm)
+            vehicle.ev_battery_chiller_rpm = int_or_none(chiller_rpm)
 
         bat_temp_min = get_child_value(state, "Green.BatteryManagement.Temperature.Min")
         bat_temp_max = get_child_value(state, "Green.BatteryManagement.Temperature.Max")
