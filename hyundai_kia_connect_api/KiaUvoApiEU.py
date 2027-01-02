@@ -30,6 +30,7 @@ from .const import (
     BRAND_HYUNDAI,
     BRAND_KIA,
     BRANDS,
+    CCI_TOKEN_REFRESH_MARGIN_SECONDS,
     CHARGE_PORT_ACTION,
     DOMAIN,
     ENGINE_TYPES,
@@ -191,8 +192,11 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         self._set_session_language(cookies)
 
         info = self._login_with_password(username, password, device_id)
+        self._cci_login_done()
         # _login_with_password is the CCI flow; it always returns valid_until.
-        valid_until = info["valid_until"]
+        valid_until = self._cci_cap_valid_until(
+            info["valid_until"], info.get("non_ccs_refresh_token")
+        )
 
         return Token(
             username=username,
@@ -373,14 +377,37 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
         if getattr(token, "cci_access_token", None) or getattr(
             token, "non_ccs_token", None
         ):
+            self._cci_raise_if_login_on_hold()
+            session_end = self._cci_session_end(token.non_ccs_refresh_token)
+            if (
+                session_end is not None
+                and session_end - dt.datetime.now(dt.UTC)
+                <= dt.timedelta(seconds=CCI_TOKEN_REFRESH_MARGIN_SECONDS)
+                and self._cci_login_allowed()
+            ):
+                _LOGGER.info(
+                    f"{DOMAIN} - CCI session ends {session_end.isoformat()}, "
+                    "logging in again instead of refreshing"
+                )
+                return self.login(token.username, token.password, token.pin)
             try:
                 return self._refresh_cci_token(token)
             except ServiceTemporaryUnavailable:
                 raise
             except Exception as ex:
-                _LOGGER.warning(
-                    f"CCI token refresh failed ({ex}), falling back to full login"
-                )
+                self._cci_refresh_error = str(ex)
+                self._cci_raise_if_login_on_hold()
+                if "9034" in str(ex):
+                    # 9034 = the server ended the session; full login is the
+                    # expected recovery — INFO, not WARNING.
+                    _LOGGER.info(
+                        f"{DOMAIN} - CCI session ended (9034), "
+                        "falling back to full login"
+                    )
+                else:
+                    _LOGGER.warning(
+                        f"CCI token refresh failed ({ex}), falling back to full login"
+                    )
         return self.login(token.username, token.password, token.pin)
 
     def _refresh_cci_token(self, token: Token) -> Token:
@@ -469,7 +496,9 @@ class KiaUvoApiEU(CciAuthMixin, ApiImplType1):
             access_token="Bearer " + ccs_token,
             refresh_token=cci_refresh_token,
             device_id=token.device_id,
-            valid_until=ccs_valid_until,
+            valid_until=self._cci_cap_valid_until(
+                ccs_valid_until, non_ccs_refresh_token
+            ),
             pin=token.pin,
             cci_access_token=cci_access_token,
             exchangeable_token=exchangeable_token,
